@@ -24,7 +24,8 @@ This repository holds no game code, data or keys: the recompiled code is generat
 2. Open `Rock Band Blitz Launcher.exe` and choose your Rock Band Blitz Xbox Live Arcade package: the launcher checks it
    and installs the game next to it, in `assets\`.
 3. Press Play.
-4. Optional: Under the mods tab in the launcher, select 'Packs' and add the Rock Band Blitz Ultimate zip!
+4. The game relies on a now defunct server to save scores and use power ups, use Rock Band Blitz Ultimate to fix this
+5. Optional: Under the mods tab in the launcher, select 'Packs' and add the Rock Band Blitz Ultimate zip!
 
 Requirements: Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card, a CPU with SSE4.2.
 
