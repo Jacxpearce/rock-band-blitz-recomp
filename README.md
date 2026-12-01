@@ -11,21 +11,20 @@ This repository holds no game code, data or keys: the recompiled code is generat
 
 ## Features
 
-- Native Vulkan rendering (NativeXRenderer): internal resolution up to 2160 lines, FSR 1 / NIS upscaling
+- Native Vulkan rendering (NativeXRenderer): internal resolution up to 4K, FSR 1 / NIS upscaling
 - Frame rates above 60 (75, 120, 144, 160, 165, 240; experimental), V-Sync that follows the frame rate you choose
-- Ultrawide: the game's cameras widened to your screen (Hor+)
+- Ultrawide: the game's cameras widened to your screen
 - A launcher for settings, controls, DLC (your DLC folder, read in place) and mods
 - Installing the game from your own Xbox Live Arcade package (the launcher's first run)
-- Mods: add Blitz Ultimate's Xbox build (or any pack of files) from the launcher's Mods > Packs
-- No "dirty disk" error with custom songs; "Quit the game?" with B on the main menu
+- Mods: Compatible with [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate)
 
 ## Playing (the release)
 
 1. Download the release zip and extract it anywhere.
 2. Open `Rock Band Blitz Launcher.exe` and choose your Rock Band Blitz Xbox Live Arcade package: the launcher checks it
    and installs the game next to it, in `assets\`.
-3. Optional: your own `mogg_keys.txt` next to `rbb.exe` for encrypted song audio (see the README in the release).
-4. Press Play.
+3. Press Play.
+4. Optional: Under the mods tab in the launcher, select 'Packs' and add the Rock Band Blitz Ultimate zip!
 
 Requirements: Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card, a CPU with SSE4.2.
 
