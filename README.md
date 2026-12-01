@@ -18,7 +18,7 @@ This repository holds no game code, data or keys: the recompiled code is generat
 - Installing the game from your own Xbox Live Arcade package (the launcher's first run)
 - Mods: Compatible with [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate)
 
-## Playing (the release)
+## Playing
 
 1. Download the release zip and extract it anywhere.
 2. Open `Rock Band Blitz Launcher.exe` and choose your Rock Band Blitz Xbox Live Arcade package: the launcher checks it
