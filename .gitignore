@@ -1,0 +1,32 @@
+# --- Never in the repository: anything of the game ---------------------------------
+# The recompiled game code: the codegen makes it from the player's own default.xex at build time.
+/generated/default/
+# The song audio keys of a personal build (see src/rbb_mogg_keys.cpp).
+/src/rbb_mogg_keys_private.inc
+mogg_keys.txt
+# The game's own files, wherever they end up.
+*.xex
+*.ark
+*.hdr
+*.mogg
+*.milo*
+*.dta
+*.dtb
+*.dmp
+
+# --- Fetched or made by tools/build.ps1 ---------------------------------------------
+/thirdparty/rexglue-sdk/
+/native_x_renderer/
+/recomp_launcher/
+/mods-src/
+/out/
+/build-logs/
+/package/
+
+# --- A player's files ----------------------------------------------------------------
+userdata/
+logs/
+*.log
+rbb.toml
+rbb_options.toml
+rbb.map

@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The RBBlitzRecomp icon: a drum head in a chrome hoop with eight tension lugs, two crossed drumsticks behind it, and
+       the head printed with Rock Band Blitz's arcade night: a neon note highway, its five gems racing in, running to a
+       striped sunset behind a city skyline, drawn for this project (no art from the game). The Rock Band recompilations'
+       icon (RB2Recomp's): the hoop, the lugs and the sticks stay, each game prints its own head. res/make_icon.mjs
+       builds res/icon.ico from this file (40 px and up) and icon_small.svg (16-32 px). -->
+  <defs>
+    <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f4f2"/>
+      <stop offset="0.35" stop-color="#a7adb3"/>
+      <stop offset="0.55" stop-color="#e6e9ec"/>
+      <stop offset="1" stop-color="#565c63"/>
+    </linearGradient>
+    <linearGradient id="lug" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7d848b"/>
+      <stop offset="0.45" stop-color="#f2f3f4"/>
+      <stop offset="1" stop-color="#6b7178"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3dcae"/>
+      <stop offset="0.5" stop-color="#d9b072"/>
+      <stop offset="1" stop-color="#a87a3e"/>
+    </linearGradient>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c0628"/>
+      <stop offset="0.7" stop-color="#3a0f5c"/>
+      <stop offset="1" stop-color="#7a1a6e"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff07a"/>
+      <stop offset="0.5" stop-color="#ff9a3c"/>
+      <stop offset="1" stop-color="#ff2e8a"/>
+    </linearGradient>
+    <radialGradient id="haze" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff4fb0" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff4fb0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a0836"/>
+      <stop offset="1" stop-color="#07041a"/>
+    </linearGradient>
+    <linearGradient id="track" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a1050"/>
+      <stop offset="1" stop-color="#120830"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.3" cy="0.22" r="0.6">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="head">
+      <circle cx="128" cy="128" r="84"/>
+    </clipPath>
+    <!-- A drumstick along +x around 0: its butt at -142, tapering to the neck, the bead at +138. -->
+    <g id="stick">
+      <path d="M -140,-10 L 112,-6 Q 122,-6 126,-4 L 126,4 Q 122,6 112,6 L -140,10 Q -145,0 -140,-10 Z"
+            fill="url(#wood)" stroke="#1b1917" stroke-width="4" stroke-linejoin="round"/>
+      <ellipse cx="135" cy="0" rx="12" ry="8.5" fill="#f6e5c0" stroke="#1b1917" stroke-width="4"/>
+      <path d="M -128,-4.5 L 106,-2" stroke="#fff7e6" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <!-- A tension lug on the hoop, pointing out along -y from the hoop's middle. -->
+    <g id="lugshape">
+      <rect x="-6.5" y="-108" width="13" height="22" rx="3" fill="url(#lug)" stroke="#1b1917" stroke-width="3"/>
+      <circle cx="0" cy="-103" r="2.6" fill="#3b4148"/>
+    </g>
+    <path id="sparkle" d="M 0,-9 L 2,-2 L 9,0 L 2,2 L 0,9 L -2,2 L -9,0 L -2,-2 Z" fill="#fff4fb"/>
+  </defs>
+
+  <!-- The sticks, crossed behind the drum: their beads out at the top corners, their butts at the bottom. -->
+  <use xlink:href="#stick" transform="translate(128 128) rotate(-45)"/>
+  <use xlink:href="#stick" transform="translate(128 128) rotate(-135) scale(1 -1)"/>
+
+  <!-- The hoop and its eight lugs. -->
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(22.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(67.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(112.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(157.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(202.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(247.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(292.5)"/>
+  <use xlink:href="#lugshape" transform="translate(128 128) rotate(337.5)"/>
+  <circle cx="128" cy="128" r="97" fill="url(#chrome)" stroke="#1b1917" stroke-width="4"/>
+  <circle cx="128" cy="128" r="92" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
+
+  <!-- The head, printed with the arcade night. -->
+  <circle cx="128" cy="128" r="86" fill="#0c0628" stroke="#1b1917" stroke-width="4"/>
+  <g clip-path="url(#head)">
+    <rect x="40" y="40" width="176" height="74" fill="url(#night)"/>
+    <!-- Stars. -->
+    <g fill="#ffffff" opacity="0.8">
+      <circle cx="84" cy="62" r="1.3"/><circle cx="104" cy="50" r="1"/><circle cx="160" cy="54" r="1.2"/>
+      <circle cx="176" cy="70" r="1"/><circle cx="68" cy="84" r="1"/><circle cx="196" cy="88" r="1.1"/>
+    </g>
+    <!-- The sunset: its haze, the striped sun, its bands cut in the sky's colour. -->
+    <circle cx="128" cy="104" r="62" fill="url(#haze)"/>
+    <circle cx="128" cy="100" r="36" fill="url(#sun)"/>
+    <g fill="#5a1466"><rect x="80" y="92" width="96" height="1.6"/><rect x="80" y="98" width="96" height="2.4"/><rect x="80" y="104" width="96" height="3.2"/><rect x="80" y="109" width="96" height="4"/></g>
+    <!-- The skyline either side of the sun, a few windows lit. -->
+    <path d="M 40,113 L 40,98 L 52,98 L 52,90 L 62,90 L 62,100 L 74,100 L 74,82 L 84,82 L 84,94 L 96,94 L 96,104 L 104,104 L 104,113 Z M 152,113 L 152,102 L 160,102 L 160,86 L 172,86 L 172,96 L 180,96 L 180,78 L 194,78 L 194,92 L 204,92 L 204,100 L 216,100 L 216,113 Z" fill="#14082c" stroke="#ff4fb0" stroke-width="1.5" stroke-linejoin="round"/>
+    <g fill="#5ff2ff" opacity="0.7"><rect x="42" y="102" width="2" height="2.5"/><rect x="46" y="102" width="2" height="2.5"/><rect x="46" y="108" width="2" height="2.5"/><rect x="54" y="100" width="2" height="2.5"/><rect x="54" y="106" width="2" height="2.5"/><rect x="64" y="104" width="2" height="2.5"/><rect x="68" y="104" width="2" height="2.5"/><rect x="76" y="92" width="2" height="2.5"/><rect x="80" y="92" width="2" height="2.5"/><rect x="90" y="98" width="2" height="2.5"/><rect x="90" y="104" width="2" height="2.5"/><rect x="98" y="108" width="2" height="2.5"/><rect x="154" y="106" width="2" height="2.5"/><rect x="162" y="90" width="2" height="2.5"/><rect x="162" y="96" width="2" height="2.5"/><rect x="166" y="108" width="2" height="2.5"/><rect x="174" y="100" width="2" height="2.5"/><rect x="174" y="106" width="2" height="2.5"/><rect x="190" y="82" width="2" height="2.5"/><rect x="190" y="88" width="2" height="2.5"/><rect x="190" y="94" width="2" height="2.5"/><rect x="186" y="106" width="2" height="2.5"/><rect x="196" y="96" width="2" height="2.5"/><rect x="200" y="102" width="2" height="2.5"/><rect x="200" y="108" width="2" height="2.5"/></g>
+    <!-- The ground and the highway: neon edges, five lanes, fret bars, the five gems. -->
+    <rect x="40" y="112" width="176" height="104" fill="url(#ground)"/>
+    <g stroke="#ff4fb0" stroke-opacity="0.35" stroke-width="1.2">
+      <line x1="128" y1="112" x2="-20" y2="190"/><line x1="128" y1="112" x2="276" y2="190"/>
+      <line x1="40" y1="124" x2="216" y2="124"/><line x1="40" y1="142" x2="216" y2="142"/>
+    </g>
+    <path d="M 118,112 L 138,112 L 212,216 L 44,216 Z" fill="url(#track)"/>
+    <g stroke="#8a5ad8" stroke-opacity="0.6" stroke-width="1.3"><line x1="122.0" y1="112" x2="77.6" y2="216"/><line x1="126.0" y1="112" x2="111.2" y2="216"/><line x1="130.0" y1="112" x2="144.8" y2="216"/><line x1="134.0" y1="112" x2="178.4" y2="216"/></g>
+    <g stroke="#c9b6ff" stroke-opacity="0.45"><line x1="109.1" y1="124.5" x2="146.9" y2="124.5" stroke-width="0.8"/><line x1="98.0" y1="140.1" x2="158.0" y2="140.1" stroke-width="1.1"/><line x1="84.0" y1="159.8" x2="172.0" y2="159.8" stroke-width="1.5"/><line x1="66.2" y1="184.8" x2="189.8" y2="184.8" stroke-width="2.0"/></g>
+    <path d="M 118,112 L 138,112 L 212,216 L 44,216 Z" fill="none" stroke="#5ff2ff" stroke-width="3.5" stroke-linejoin="round"/>
+    <line x1="40" y1="112.5" x2="216" y2="112.5" stroke="#ff4fb0" stroke-width="2"/>
+    <g>
+      <ellipse cx="87.4" cy="171.3" rx="12.2" ry="6.1" fill="#1c7a35" stroke="#0b0a12" stroke-width="1.8"/><ellipse cx="87.4" cy="169.2" rx="11.3" ry="5.2" fill="#3fe06a"/><ellipse cx="84.4" cy="167.4" rx="4.3" ry="1.5" fill="#ffffff" opacity="0.7"/>
+      <ellipse cx="114.2" cy="147.9" rx="8.9" ry="4.5" fill="#8e1622" stroke="#0b0a12" stroke-width="1.5"/><ellipse cx="114.2" cy="146.3" rx="8.2" ry="3.8" fill="#ff3b4a"/><ellipse cx="112.0" cy="145.0" rx="3.1" ry="1.1" fill="#ffffff" opacity="0.7"/>
+      <ellipse cx="128.0" cy="195.9" rx="15.7" ry="7.9" fill="#9a7410" stroke="#0b0a12" stroke-width="2.2"/><ellipse cx="128.0" cy="193.1" rx="14.4" ry="6.7" fill="#ffd84a"/><ellipse cx="124.1" cy="190.8" rx="5.5" ry="2.0" fill="#ffffff" opacity="0.7"/>
+      <ellipse cx="145.9" cy="162.8" rx="11.1" ry="5.5" fill="#163f8e" stroke="#0b0a12" stroke-width="1.7"/><ellipse cx="145.9" cy="160.9" rx="10.2" ry="4.7" fill="#3a9bff"/><ellipse cx="143.1" cy="159.2" rx="3.9" ry="1.4" fill="#ffffff" opacity="0.7"/>
+      <ellipse cx="150.8" cy="139.4" rx="7.8" ry="3.9" fill="#93460c" stroke="#0b0a12" stroke-width="1.4"/><ellipse cx="150.8" cy="138.0" rx="7.1" ry="3.3" fill="#ff9a2e"/><ellipse cx="148.9" cy="136.8" rx="2.7" ry="1.0" fill="#ffffff" opacity="0.7"/>
+      
+    </g>
+    <!-- The head's sheen. -->
+    <circle cx="128" cy="128" r="86" fill="url(#sheen)"/>
+  </g>
+  <circle cx="128" cy="128" r="86" fill="none" stroke="#1b1917" stroke-width="4"/>
+
+  <!-- Sparkles, as on the family's medallions. -->
+  <use xlink:href="#sparkle" transform="translate(70 66) scale(0.8)"/>
+  <use xlink:href="#sparkle" transform="translate(188 60) scale(0.6)"/>
+</svg>

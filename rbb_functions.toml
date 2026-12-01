@@ -1,0 +1,142 @@
+# rbb_functions.toml - corrections for the codegen's analyzer (default.xex).
+
+[functions]
+# Reached only by tail calls (the recomp-branch codegen's UnresolvedCall errors; the official SDK's analyzer had
+# found them as functions of their own):
+0x82379D20 = {}   # b 0x82380088, a one-instruction thunk
+0x8243C688 = {}   # ten instructions ending in b 0x8243C458
+0x82354DC0 = {}   # mr r5,r4; lwz r4,4(r3); b 0x82354D00
+
+# Functions the official SDK's analyzer found (v0.12.0 codegen of the same default.xex) that the recomp branch's
+# misses: reached only by indirect calls (vtables, function pointers). Without them the game stops with
+# "Call to invalid or unregistered function" (0x82789360 at startup).
+0x82197B10 = {}
+0x821B669C = {}
+0x821B81F8 = {}
+0x821BC024 = {}
+0x821E0EF4 = {}
+0x821E0F14 = {}
+0x821E0F34 = {}
+0x8223020C = {}
+0x8223E8CC = {}
+0x82249FC8 = {}
+0x8226ED44 = {}
+0x82271398 = {}
+0x8227B9E8 = {}
+0x82293430 = {}
+0x82293478 = {}
+0x822BA4BC = {}
+0x822BD9A8 = {}
+0x823162B4 = {}
+0x82316C40 = {}
+0x8231A8FC = {}
+0x82327280 = {}
+0x823290B0 = {}
+0x8233FADC = {}
+0x82341C00 = {}
+0x82343A80 = {}
+0x82344EB0 = {}
+0x82357ED0 = {}
+0x8235809C = {}
+0x82358148 = {}
+0x82378AB4 = {}
+0x823822A0 = {}
+0x823853B8 = {}
+0x823BC34C = {}
+0x823C07CC = {}
+0x823CC850 = {}
+0x823E3A60 = {}
+0x8245C9F0 = {}
+0x82463CD0 = {}
+0x82488F9C = {}
+0x824B206C = {}
+0x824B5044 = {}
+0x824B5260 = {}
+0x824E8A10 = {}
+0x82504F60 = {}
+0x8252C084 = {}
+0x8257C148 = {}
+0x8257C408 = {}
+0x8257C430 = {}
+0x8257C458 = {}
+0x8257C480 = {}
+0x8257C8A0 = {}
+0x8257C8C0 = {}
+0x8257C8D0 = {}
+0x8257C8E0 = {}
+0x8257C8F0 = {}
+0x8257C900 = {}
+0x8257C910 = {}
+0x8257C920 = {}
+0x8257C930 = {}
+0x8257C940 = {}
+0x8257C950 = {}
+0x825A4144 = {}
+0x825F0C60 = {}
+0x825F0C70 = {}
+0x826098B8 = {}
+0x826098F0 = {}
+0x82610614 = {}
+0x826166A0 = {}
+0x82621718 = {}
+0x8264C290 = {}
+0x8264E688 = {}
+0x826D8620 = {}
+0x827149B8 = {}
+0x82734C54 = {}
+0x8273CBBC = {}
+0x8274FF54 = {}
+0x82778960 = {}
+0x82779A70 = {}
+0x8277C3C0 = {}
+0x82782A94 = {}
+0x82782AB8 = {}
+0x82782AE0 = {}
+0x82782B08 = {}
+0x82783CC8 = {}
+0x82783CD0 = {}
+0x82783CD8 = {}
+0x82783CE8 = {}
+0x82783CF0 = {}
+0x82783CF8 = {}
+0x82783D00 = {}
+0x82783D08 = {}
+0x82783D10 = {}
+0x82783D18 = {}
+0x82783D70 = {}
+0x82789340 = {}
+0x82789350 = {}
+0x82789358 = {}
+0x82789360 = {}
+0x8278A6E0 = {}
+0x8278A6F0 = {}
+0x8278A6F8 = {}
+0x8278A700 = {}
+0x8278A708 = {}
+0x8278A804 = {}
+0x8279A2E8 = {}
+0x8279A310 = {}
+0x8279A338 = {}
+0x8279A888 = {}
+0x8279B4A8 = {}
+0x827AD510 = {}
+0x827ADA00 = {}
+0x827ADA08 = {}
+0x827AF2E0 = {}
+0x827AF300 = {}
+0x827C1840 = {}
+0x827C18FC = {}
+0x827C2FE0 = {}
+0x827C3010 = {}
+0x827DCA38 = {}
+0x827EC038 = {}
+
+# Ultrawide (src/widescreen.cpp): Milo's RndCam projection update, sub_821FF728 (Rock Band 2's sub_821E1470). At
+# 0x821FF7AC f31 holds the view's height over its width (screen rect [cam+740]/[cam+736] times [cam+716], times the
+# target texture's [cam+756] height/width or TheRnd's ratio); the frustum (sub_8231F428, with near [704], far [708],
+# y fov [712] and f31) and the projection are built from it next. The hook divides it by the screen's aspect ratio
+# over 16:9 for perspective cameras that draw to the screen (Hor+).
+[[midasm_hook]]
+address = 0x821FF7AC   # addi r3,r31,512 (sub_821FF728, after the aspect: f31 = the view's height / width)
+name = "RBBCameraAspectHook"
+registers = ["r31", "f31"]

@@ -1,0 +1,876 @@
+diff --git a/achievements.cpp b/achievements.cpp
+index e472a4e..473c56f 100644
+--- a/achievements.cpp
++++ b/achievements.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "achievements.h"
+ 
++#include "resources.h"
++
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
+@@ -207,7 +209,14 @@ std::optional<Achievements> LoadAchievementsFrom(const std::filesystem::path& fo
+ 
+ std::optional<GameIcon> FindGameIcon(const std::filesystem::path& exe_dir) {
+   GameIcon icon;
+-  if (std::filesystem::path game_files = GameFilesFolder(exe_dir); !game_files.empty()) {
++  // The project's own icon, embedded in the launcher (IDR_GAME_ICON), before any picture from the game's files.
++  if (HRSRC info = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_GAME_ICON), MAKEINTRESOURCEW(10))) {  // RT_RCDATA
++    if (HGLOBAL data = LoadResource(nullptr, info)) {
++      const auto* bytes = static_cast<const uint8_t*>(LockResource(data));
++      if (bytes) icon.png.assign(bytes, bytes + SizeofResource(nullptr, info));
++    }
++  }
++  if (std::filesystem::path game_files = GameFilesFolder(exe_dir); icon.png.empty() && !game_files.empty()) {
+     icon.png = PackageTitleThumbnail(game_files / L"nxeart");
+   }
+   if (icon.png.empty()) {
+diff --git a/install.cpp b/install.cpp
+index b6d7c93..9864ee8 100644
+--- a/install.cpp
++++ b/install.cpp
+@@ -9,6 +9,9 @@
+ #include <shellapi.h>
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <cstring>
++#include <string>
+ #include <cwctype>
+ #include <memory>
+ #include <string_view>
+@@ -64,8 +67,48 @@ struct Handle {
+   }
+ };
+ 
++
++// The package header's fields (big-endian): the magic, the content type (0x344), the content size (0x34C) and the
++// title ID (0x360, in the execution info).
++struct PackageHeader {
++  uint32_t content_type = 0;
++  uint64_t content_size = 0;
++  uint32_t title_id = 0;
++};
++
++uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
++
++bool ReadPackageHeader(const std::filesystem::path& path, PackageHeader& header) {
++  Handle file;
++  file.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
++  if (file.h == INVALID_HANDLE_VALUE) return false;
++  uint8_t data[0x400];
++  DWORD read = 0;
++  if (!::ReadFile(file.h, data, sizeof(data), &read, nullptr) || read != sizeof(data)) return false;
++  if (std::memcmp(data, "LIVE", 4) != 0 && std::memcmp(data, "PIRS", 4) != 0 && std::memcmp(data, "CON ", 4) != 0) {
++    return false;
++  }
++  header.content_type = Be32(data + 0x344);
++  header.content_size = uint64_t(Be32(data + 0x34C)) << 32 | Be32(data + 0x350);
++  header.title_id = Be32(data + 0x360);
++  return true;
++}
++
++void RemovePartFiles(const std::filesystem::path& folder) {
++  std::error_code ec;
++  for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
++       !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
++    if (it->is_regular_file(ec) && it->path().extension() == L".part") std::filesystem::remove(it->path(), ec);
++  }
++}
++
+ }  // namespace
+ 
++bool IsPackageFile(const std::filesystem::path& path) {
++  PackageHeader header;
++  return ReadPackageHeader(path, header);
++}
++
+ std::filesystem::path GameFilesFolder(const std::filesystem::path& exe_dir) {
+   std::error_code ec;
+   if (std::filesystem::exists(exe_dir / "assets" / game::kDiscExecutable, ec)) return exe_dir / "assets";
+@@ -110,6 +153,17 @@ IsoCheck CheckIso(const std::filesystem::path& path) {
+   check.path = path;
+   std::error_code ec;
+   check.file_size = std::filesystem::file_size(path, ec);
++  // An Xbox Live Arcade package: its header says which game; the executable extracts it (RunPackage).
++  if (PackageHeader header; ReadPackageHeader(path, header)) {
++    check.package = true;
++    check.title_id = header.title_id;
++    check.crc = game::kExecutableCrc32;
++    check.image.total_bytes = header.content_size;
++    check.result = header.title_id != game::kTitleId ? IsoCheck::Result::kOtherGame
++                   : header.content_type != 0x000D0000 ? IsoCheck::Result::kNotXbox  // not the game (an add-on)
++                                                       : IsoCheck::Result::kValid;
++    return check;
++  }
+   switch (iso::Read(path, check.image)) {
+     case iso::Status::kOk:
+       break;
+@@ -177,7 +231,117 @@ void Extraction::Fail(const std::string& path, unsigned long code) {
+   progress_.error = SystemMessage(code);
+ }
+ 
++void Extraction::RunPackage(const std::filesystem::path& package, const std::filesystem::path& destination) {
++  wchar_t self[MAX_PATH];
++  GetModuleFileNameW(nullptr, self, MAX_PATH);
++  const std::filesystem::path folder = std::filesystem::path(self).parent_path();
++  const std::filesystem::path executable = folder / FromUtf8(game::kRecompExecutable);
++  std::wstring command = L"\"" + executable.wstring() + L"\" \"--extract_game_package=" + package.wstring() +
++                         L"\" \"--extract_game_package_to=" + destination.wstring() + L"\"";
++  SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
++  HANDLE read_end = nullptr, write_end = nullptr;
++  if (!CreatePipe(&read_end, &write_end, &inherit, 0)) {
++    Fail(Utf8(executable.wstring()), GetLastError());
++    return;
++  }
++  SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
++  STARTUPINFOW startup{sizeof(startup)};
++  startup.dwFlags = STARTF_USESTDHANDLES;
++  startup.hStdOutput = write_end;
++  startup.hStdError = write_end;
++  PROCESS_INFORMATION process{};
++  if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
++                      folder.c_str(), &startup, &process)) {
++    const DWORD error = GetLastError();
++    CloseHandle(read_end);
++    CloseHandle(write_end);
++    Fail(Utf8(executable.wstring()), error);
++    return;
++  }
++  CloseHandle(write_end);
++  CloseHandle(process.hThread);
++
++  std::string pending, error_kind, error_detail;
++  bool done = false;
++  auto take_line = [&](const std::string& line) {
++    std::lock_guard lock(mutex_);
++    if (line.rfind("total ", 0) == 0) {
++      progress_.total = std::strtoull(line.c_str() + 6, nullptr, 10);
++    } else if (line.rfind("file ", 0) == 0) {
++      char* end = nullptr;
++      progress_.done = std::strtoull(line.c_str() + 5, &end, 10);
++      progress_.current = end && *end == ' ' ? std::string(end + 1) : std::string();
++    } else if (line == "done") {
++      done = true;
++    } else if (line.rfind("error ", 0) == 0) {
++      const size_t space = line.find(' ', 6);
++      error_kind = line.substr(6, space == std::string::npos ? std::string::npos : space - 6);
++      error_detail = space == std::string::npos ? std::string() : line.substr(space + 1);
++    }
++  };
++  auto drain = [&] {
++    DWORD available = 0;
++    while (PeekNamedPipe(read_end, nullptr, 0, nullptr, &available, nullptr) && available) {
++      char buffer[4096];
++      DWORD read = 0;
++      if (!::ReadFile(read_end, buffer, std::min<DWORD>(available, sizeof(buffer)), &read, nullptr) || !read) break;
++      pending.append(buffer, read);
++      for (size_t newline; (newline = pending.find('\n')) != std::string::npos;) {
++        std::string line = pending.substr(0, newline);
++        if (!line.empty() && line.back() == '\r') line.pop_back();
++        pending.erase(0, newline + 1);
++        take_line(line);
++      }
++    }
++  };
++  bool cancelled = false;
++  for (;;) {
++    drain();
++    if (cancel_) {
++      TerminateProcess(process.hProcess, 1);
++      WaitForSingleObject(process.hProcess, 5000);
++      cancelled = true;
++      break;
++    }
++    if (WaitForSingleObject(process.hProcess, 50) == WAIT_OBJECT_0) {
++      drain();
++      break;
++    }
++  }
++  DWORD exit_code = 1;
++  GetExitCodeProcess(process.hProcess, &exit_code);
++  CloseHandle(process.hProcess);
++  CloseHandle(read_end);
++  if (cancelled) {
++    RemovePartFiles(destination);
++    std::lock_guard lock(mutex_);
++    progress_.state = State::kCancelled;
++    return;
++  }
++  if (!done || exit_code != 0) {
++    RemovePartFiles(destination);
++    std::lock_guard lock(mutex_);
++    progress_.state = State::kFailed;
++    progress_.error_path = error_detail.empty() ? Utf8(package.wstring()) : error_detail;
++    progress_.error = error_kind == "othergame"      ? "This package is another game's."
++                      : error_kind == "notpackage"   ? "This is not the game's Xbox Live Arcade package."
++                      : error_kind == "noexecutable" ? "The package has no default.xex."
++                      : error_kind == "write"        ? "A file could not be written (is the disk full?)."
++                      : error_kind == "open"         ? "The package could not be read (damaged or incomplete?)."
++                                                     : "The game executable could not extract the package.";
++    return;
++  }
++  std::lock_guard lock(mutex_);
++  progress_.current.clear();
++  progress_.done = progress_.total;
++  progress_.state = State::kDone;
++}
++
+ void Extraction::Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination) {
++  if (IsPackageFile(iso_path)) {
++    RunPackage(iso_path, destination);
++    return;
++  }
+   // The disc executable last: assets\default.xex appears only when everything else is there.
+   std::stable_sort(image.files.begin(), image.files.end(), [](const iso::File& a, const iso::File& b) {
+     bool a_last = _stricmp(a.path.c_str(), game::kDiscExecutable) == 0;
+diff --git a/install.h b/install.h
+index a9a6594..4da7970 100644
+--- a/install.h
++++ b/install.h
+@@ -40,8 +40,14 @@ struct IsoCheck {
+   iso::Image image;
+   uint32_t title_id = 0;
+   uint32_t crc = 0;
++  // An Xbox Live Arcade package (STFS: LIVE, PIRS or CON), not a disc image: the game executable extracts it
++  // (Rock Band Blitz's RBBNXR patch; its --extract_game_package tool mode). image.total_bytes is its content size.
++  bool package = false;
+ };
+ 
++// An Xbox 360 package file (STFS: LIVE, PIRS or CON) rather than a disc image.
++bool IsPackageFile(const std::filesystem::path& path);
++
+ // Reads the image and its executable (a few MB). Slow on a slow disk: run it off the UI thread.
+ IsoCheck CheckIso(const std::filesystem::path& path);
+ 
+@@ -70,6 +76,9 @@ class Extraction {
+ 
+  private:
+   void Run(std::filesystem::path iso_path, iso::Image image, std::filesystem::path destination);
++  // A package: the game executable's --extract_game_package tool mode does the work, its progress read from its
++  // standard output.
++  void RunPackage(const std::filesystem::path& package, const std::filesystem::path& destination);
+   void Fail(const std::string& path, unsigned long code);
+ 
+   std::thread worker_;
+diff --git a/mod_packs.cpp b/mod_packs.cpp
+index 4952891..eec969a 100644
+--- a/mod_packs.cpp
++++ b/mod_packs.cpp
+@@ -9,6 +9,7 @@
+ #include <bcrypt.h>
+ 
+ #include <algorithm>
++#include <cstdio>
+ #include <chrono>
+ #include <cstring>
+ #include <fstream>
+@@ -796,6 +797,158 @@ ModPackAdd AddPack(const fs::path& exe_dir, const fs::path& source, bool replace
+   return add;
+ }
+ 
++
++// Rock Band Blitz's RBBNXR patch: a Rock Band patch archive (gen\patch_xbox.hdr and its .ark, as Blitz Ultimate's
++// Xbox build makes them) added as it comes, without a mod.toml: a pack is made for it. Its gen folder goes into the
++// pack's files\gen (anything beside it, such as the mod's own default.xex, is left out: the game reads only the
++// archive, which rbb.exe mounts as the game's update: device). From a .zip (the archive at any depth) or a folder (the
++// folder itself, or two levels down at most).
++ModPackAdd AddPatchArchive(const fs::path& exe_dir, const fs::path& source, bool replace, fs::path& staging) {
++  ModPackAdd add;
++  add.result = ModPackAdd::Result::kNotAPack;
++  const fs::path mods = ModsFolder(exe_dir);
++  std::error_code ec;
++  fs::path from = source;
++  // The archive's own patch_xbox.hdr, chosen in the file dialog: the folder its gen folder is in.
++  if (Lower(Utf8(from.filename())) == "patch_xbox.hdr") from = from.parent_path().parent_path();
++  const std::string extension = Lower(Utf8(from.extension()));
++  const bool is_zip = fs::is_regular_file(from, ec) && extension == ".zip";
++  zip::Archive archive;
++  std::string prefix;  // the zip's path of the gen folder, with its '/'
++  fs::path gen;        // a folder's gen folder
++  if (is_zip) {
++    if (!archive.Open(from, &add.error)) {
++      add.result = ModPackAdd::Result::kFailed;
++      return add;
++    }
++    for (const zip::Entry& entry : archive.entries()) {
++      const std::string name = Lower(entry.name);
++      const std::string tail = "gen/patch_xbox.hdr";
++      if (name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0 &&
++          (name.size() == tail.size() || name[name.size() - tail.size() - 1] == '/')) {
++        prefix = entry.name.substr(0, entry.name.size() - std::string("patch_xbox.hdr").size());
++        break;
++      }
++    }
++    if (prefix.empty()) return add;
++  } else if (fs::is_directory(from, ec)) {
++    auto has = [&](const fs::path& folder) { return fs::is_regular_file(folder / L"gen" / L"patch_xbox.hdr", ec); };
++    if (has(from)) {
++      gen = from / L"gen";
++    } else {
++      for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
++        if (it.depth() > 1) {
++          it.disable_recursion_pending();
++          continue;
++        }
++        if (it->is_directory(ec) && has(it->path())) {
++          gen = it->path() / L"gen";
++          break;
++        }
++      }
++    }
++    if (gen.empty()) return add;
++  } else {
++    return add;
++  }
++
++  // Its id and name, from the file's or folder's name: Blitz Ultimate's own when it is the mod.
++  std::string stem = Utf8(from.stem());
++  const std::string whole = Lower(Utf8(from));  // the mod's own build folder (blitz-ultimate\_build\xbox) too
++  if (whole.find("ultimate") != std::string::npos || whole.find("rbbu") != std::string::npos) {
++    add.id = "blitz-ultimate";
++    add.name = "Blitz Ultimate";
++  } else {
++    for (char c : stem) {
++      add.id += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')
++                    ? c
++                    : '-';
++    }
++    if (add.id.size() > 48) add.id.resize(48);
++    if (!FolderId(add.id)) add.id = "patch-archive";
++    add.name = stem.empty() ? add.id : stem;
++  }
++
++  const fs::path target = mods / FromUtf8(add.id);
++  if (fs::exists(target, ec)) {
++    std::optional<ModToml> existing = ReadModToml(target / L"mod.toml");
++    if (!existing || Value(*existing, "id") != add.id) {
++      add.result = ModPackAdd::Result::kOtherPack;
++      return add;
++    }
++    if (!replace) {
++      add.existing_version = Value(*existing, "version");
++      add.result = ModPackAdd::Result::kAsk;
++      return add;
++    }
++  }
++  staging = mods / FromUtf8(".adding " + add.id);
++  fs::create_directories(mods, ec);
++  fs::remove_all(staging, ec);
++  if (fs::exists(staging, ec)) {
++    add.result = ModPackAdd::Result::kFailed;
++    add.error = "a folder an earlier addition left could not be deleted: " + Utf8(staging);
++    staging.clear();
++    return add;
++  }
++  auto fail = [&](const std::string& error) {
++    fs::remove_all(staging, ec);
++    add.result = ModPackAdd::Result::kFailed;
++    add.error = error;
++    return add;
++  };
++  const fs::path files_gen = staging / L"files" / L"gen";
++  fs::create_directories(files_gen, ec);
++  if (is_zip) {
++    std::vector<uint8_t> data;
++    std::string error;
++    for (const zip::Entry& entry : archive.entries()) {
++      if (entry.directory() || entry.name.rfind(prefix, 0) != 0 || entry.name.size() == prefix.size()) continue;
++      const std::string relative = entry.name.substr(prefix.size());
++      if (!SafeRelative(relative)) return fail("a name in the archive Windows cannot take: " + Printable(entry.name));
++      if (!archive.Extract(entry, data, &error)) return fail(error);
++      const fs::path file = files_gen / FromUtf8(relative);
++      fs::create_directories(file.parent_path(), ec);
++      std::ofstream out(file, std::ios::binary | std::ios::trunc);
++      if (out) {
++        out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
++        out.close();
++      }
++      if (!out) return fail("cannot write " + Utf8(file));
++    }
++  } else {
++    fs::copy(gen, files_gen, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
++    if (ec) return fail(ec.message());
++  }
++  char title[16];
++  std::snprintf(title, sizeof(title), "%08X", static_cast<unsigned>(game::kTitleId));
++  const std::string toml = "# Made by the launcher for a Rock Band patch archive (gen\\patch_xbox.hdr) added as it came.\n"
++                           "format = 1\nid = \"" + add.id + "\"\nname = \"" + add.name + "\"\ntitle_id = \"" +
++                           title + "\"\ndescription = \"Loaded by the game over its own files (its update: device).\"\n";
++  if (!WriteWhole(staging / L"mod.toml", toml)) return fail("cannot write " + Utf8(staging / L"mod.toml"));
++  if (fs::exists(target, ec)) {
++    const fs::path replaced = mods / FromUtf8(".replaced " + add.id);
++    fs::remove_all(replaced, ec);
++    if (!MoveFileExW(target.c_str(), replaced.c_str(), 0)) {
++      return fail("cannot replace " + Utf8(target) + " (" + std::to_string(GetLastError()) + ")");
++    }
++    if (!MoveFileExW(staging.c_str(), target.c_str(), 0)) {
++      const DWORD code = GetLastError();
++      MoveFileExW(replaced.c_str(), target.c_str(), 0);
++      return fail("cannot write " + Utf8(target) + " (" + std::to_string(code) + ")");
++    }
++    fs::remove_all(replaced, ec);
++    add.result = ModPackAdd::Result::kReplaced;
++  } else {
++    if (!MoveFileExW(staging.c_str(), target.c_str(), 0)) {
++      return fail("cannot write " + Utf8(target) + " (" + std::to_string(GetLastError()) + ")");
++    }
++    add.result = ModPackAdd::Result::kAdded;
++  }
++  staging.clear();
++  return add;
++}
++
+ }  // namespace
+ 
+ size_t ModPacks::On() const {
+@@ -913,6 +1066,11 @@ ModPackAdd AddModPack(const fs::path& exe_dir, const fs::path& source, bool repl
+   ModPackAdd add;
+   try {
+     add = AddPack(exe_dir, source, replace, staging);
++    if (add.result == ModPackAdd::Result::kNotAPack) {
++      // No mod.toml: a Rock Band patch archive as it comes (Blitz Ultimate's Xbox build)?
++      ModPackAdd archive = AddPatchArchive(exe_dir, source, replace, staging);
++      if (archive.result != ModPackAdd::Result::kNotAPack) add = archive;
++    }
+   } catch (const std::exception& e) {
+     add = {};
+     add.error = e.what();
+diff --git a/page_install.cpp b/page_install.cpp
+index b43b4ad..75110ec 100644
+--- a/page_install.cpp
++++ b/page_install.cpp
+@@ -55,8 +55,10 @@ void App::ChooseIso(const std::string& path) {
+ 
+ void App::BrowseIso() {
+   // SDL keeps the filters until the dialog answers.
++  // Rock Band Blitz's RBBNXR patch: the game is an Xbox Live Arcade package, not a disc (its file name has no
++  // extension): any file, checked as a package (CheckIso).
+   static SDL_DialogFileFilter filters[1];
+-  filters[0] = {t_.iso_filter, "iso"};
++  filters[0] = {t_.iso_filter, "*"};
+   // The dialog answers on a thread of its own, maybe after this App is gone: the callback holds the result
+   // through a shared pointer of its own, and PollInstall takes the path on the UI thread.
+   auto* holder = new std::shared_ptr<DialogResult>(dialog_);
+@@ -174,7 +176,7 @@ void App::InstallScreen(ImVec2 size) {
+       // What it needs: the ISO, where it goes, the space.
+       bool enough = FreeSpace(exe_dir_) >= game::kInstalledBytes;
+       hairline();
+-      fact(Icon::kDisc, t_.need_iso, Format(t_.need_iso_hint, game::kName), col::kTextMuted);
++      fact(Icon::kPackage, t_.need_iso, Format(t_.need_iso_hint, game::kName), col::kTextMuted);
+       fact(Icon::kFolder, t_.install_here, Format(t_.install_here_hint, game::kRecompExecutable), col::kTextMuted);
+       fact(Icon::kDrive, t_.need_space,
+            Format(t_.need_space_hint, Gigabytes(game::kInstalledBytes), Gigabytes(FreeSpace(exe_dir_))),
+diff --git a/page_mod_packs.cpp b/page_mod_packs.cpp
+index 1ec4d64..8b046ba 100644
+--- a/page_mod_packs.cpp
++++ b/page_mod_packs.cpp
+@@ -119,7 +119,9 @@ void App::ReadModPacks() {
+ void App::BrowseModPack() {
+   // As BrowseDlc: the dialog answers on a thread of its own, PollModPacks takes the file on the UI thread. A folder's
+   // pack is chosen by its mod.toml.
+-  static const SDL_DialogFileFilter kFilters[] = {{"Mod (.zip, mod.toml)", "zip;toml"}};
++  // Rock Band Blitz's RBBNXR patch: a Rock Band patch archive's patch_xbox.hdr too (Blitz Ultimate's build, its gen
++  // folder).
++  static const SDL_DialogFileFilter kFilters[] = {{"Mod (.zip, mod.toml, patch_xbox.hdr)", "zip;toml;hdr"}};
+   auto* holder = new std::shared_ptr<DialogResult>(mod_pack_dialog_);
+   SDL_ShowOpenFileDialog(
+       [](void* userdata, const char* const* files, int) {
+diff --git a/page_settings.cpp b/page_settings.cpp
+index fef8bea..746af54 100644
+--- a/page_settings.cpp
++++ b/page_settings.cpp
+@@ -818,6 +818,8 @@ void App::SettingsPage(const ImRect& rect) {
+           std::string text = SizeText(size);
+           if (!heights[i]) {
+             text = std::string(t_.automatic) + " (" + text + ")";
++          } else if (heights[i] > NativeRenderSize(output, ImageAspect(output, o.native_aspect), 0).second) {
++            text += " (supersampled)";
+           } else if (size == Size{kGuestWidth, kGuestHeight}) {
+             text += std::string(" ") + t_.original;
+           }
+diff --git a/resources.h b/resources.h
+index 4e76d56..6ac6821 100644
+--- a/resources.h
++++ b/resources.h
+@@ -12,3 +12,7 @@
+ #define IDR_FONT_DISPLAY_BOLD 207
+ 
+ #define IDR_ART_BACKGROUND 213
++
++// A game's own icon for the launcher's logo, a PNG (res/launcher.rc, when the game provides one): shown instead of
++// the picture found in the game's files (achievements.cpp, FindGameIcon). Rock Band Blitz's RBBNXR patch.
++#define IDR_GAME_ICON 214
+diff --git a/settings.cpp b/settings.cpp
+index 3d11d27..207075e 100644
+--- a/settings.cpp
++++ b/settings.cpp
+@@ -1016,15 +1016,18 @@ Size NativeRenderSize(Size output, double image_aspect, int height) {
+   return {int(std::floor(kGuestWidth * scale * factor + 0.5)), int(std::floor(kGuestHeight * scale + 0.5))};
+ }
+ 
+-// 0 (automatic: the output's), then the usual heights below it, down to the lowest the image allows (720
+-// lines, or 360 with game::kLowResolutions; more for an output narrower than 16:9). `keep` (a height the options file
+-// named) is offered too if it is in that range. Nothing above the output's: no supersampling.
++// 0 (automatic: the output's), then the usual heights, down to the lowest the image allows (720 lines, or 360 with
++// game::kLowResolutions; more for an output narrower than 16:9), and up to 2160 lines above the output's
++// (supersampling: NativeXRenderer renders larger and scales the image down to the screen; Rock Band Blitz's
++// RBBNXR patch). `keep` (a height the options file named) is offered too if it is in that range.
++constexpr int kHighestSupersampledHeight = 2160;
+ std::vector<int> NativeHeights(Size output, double image_aspect, int keep) {
+   int highest = NativeRenderSize(output, image_aspect, 0).second;
+   int lowest = NativeRenderSize(output, image_aspect, game::kLowResolutions ? kLowestHeight : kGuestHeight).second;
+   std::vector<int> heights;
+   for (int height : {2160, 1800, 1440, 1080, 900, 720, 540, 480, 360, lowest, keep}) {
+-    if (height >= lowest && height < highest && std::find(heights.begin(), heights.end(), height) == heights.end()) {
++    if (height >= lowest && height <= std::max(highest, kHighestSupersampledHeight) && height != highest &&
++        std::find(heights.begin(), heights.end(), height) == heights.end()) {
+       heights.push_back(height);
+     }
+   }
+diff --git a/texts.cpp b/texts.cpp
+index 964cfc3..b399c3c 100644
+--- a/texts.cpp
++++ b/texts.cpp
+@@ -247,36 +247,36 @@ const Texts kEnglish = {
+     .full_history = "See full history",
+ 
+     .step_welcome = "Welcome",
+-    .step_iso = "ISO file",
++    .step_iso = "Game package",
+     .step_install = "Installation",
+     .step_done = "Ready",
+     .welcome_title = "Welcome",
+-    .welcome_text = "Before you play, the game has to be installed. The launcher extracts its files from your Xbox 360 ISO; you only need to do it once.",
+-    .need_iso = "Your Xbox 360 ISO",
+-    .need_iso_hint = "A copy of %s as an .iso file.",
++    .welcome_text = "Before you play, the game has to be installed. The launcher extracts its files from your Xbox Live Arcade package; you only need to do it once.",
++    .need_iso = "Your Xbox Live Arcade package",
++    .need_iso_hint = "Your copy of %s, its Xbox 360 package file (LIVE).",
+     .install_here = "Installed next to the launcher",
+     .install_here_hint = "The files are extracted into the folder of %s.",
+     .need_space = "Free space needed",
+     .need_space_hint = "%s GB on the launcher's drive (%s GB free).",
+     .own_copy = "The launcher includes no game files. Use a copy that belongs to you.",
+     .start = "Start",
+-    .choose_title = "Choose your ISO",
+-    .choose_text = "Select the .iso file of %s for Xbox 360. We will check that it is the right game before extracting it.",
+-    .drop_here = "Drag the .iso file here",
++    .choose_title = "Choose your package",
++    .choose_text = "Select the Xbox Live Arcade package of %s for Xbox 360 (its file name is usually 40 letters and digits, with no extension). We will check that it is the right game before extracting it.",
++    .drop_here = "Drag the package file here",
+     .checking_iso = "Checking…",
+-    .iso_valid = "Valid ISO",
++    .iso_valid = "Valid package",
+     .iso_detail = "%s · Xbox 360 · %s",
+     .back = "Back",
+     .extract = "Extract and install",
+-    .wrong_game_title = "This ISO is not the right game",
++    .wrong_game_title = "This package is not the right game",
+     .wrong_game_text = "The file is not %s for Xbox 360.",
+     .wrong_version_title = "This version of the game is not supported",
+     .wrong_version_text = "It is %s, but another version or region: this recompilation needs the %s version.",
+     .unreadable_title = "The file cannot be read",
+-    .unreadable_text = "It is not an Xbox 360 disc image, or it is damaged.",
++    .unreadable_text = "It is not an Xbox 360 package, or it is damaged.",
+     .file_label = "File",
+     .detected_label = "Game detected",
+-    .detected_none = "None (not an Xbox 360 disc)",
++    .detected_none = "None (not the game's Xbox Live Arcade package)",
+     .detected_no_xex = "No default.xex",
+     .choose_other = "Choose another file",
+     .or_drop = "or drag it onto this window",
+@@ -287,16 +287,16 @@ const Texts kEnglish = {
+     .extracted_text = "The game's files are next to the launcher now.",
+     .time_left = "Time left: %s",
+     .current_file = "CURRENT FILE",
+-    .iso_verified = "Verified ISO: %s · Xbox 360",
++    .iso_verified = "Verified package: %s · Xbox 360",
+     .cancel_install = "Cancel installation",
+     .continue_label = "Continue",
+     .extract_failed_title = "The game could not be extracted",
+     .extract_failed_text = "%s: %s",
+     .done_title = "All set!",
+     .done_text = "The game was installed. Play now, or first review the display, graphics and control settings; you can always change them in the launcher.",
+-    .delete_iso = "You can delete the ISO file if you want: the launcher does not need it again.",
++    .delete_iso = "You can delete or move the package file if you want: the launcher does not need it again.",
+     .review_settings = "Review settings",
+-    .iso_filter = "Xbox 360 disc image",
++    .iso_filter = "Xbox Live Arcade package",
+     .decimal_separator = ".",
+ 
+     .game_missing = "%s was not found next to %s.",
+@@ -1095,36 +1095,36 @@ const Texts kGerman = {
+     .full_history = "Gesamten Verlauf ansehen",
+ 
+     .step_welcome = "Willkommen",
+-    .step_iso = "ISO-Datei",
++    .step_iso = "Spielpaket",
+     .step_install = "Installation",
+     .step_done = "Fertig",
+     .welcome_title = "Willkommen",
+-    .welcome_text = "Bevor du spielst, muss das Spiel installiert werden. Der Launcher entpackt die Dateien aus deiner Xbox-360-ISO; das musst du nur einmal tun.",
+-    .need_iso = "Deine Xbox-360-ISO",
+-    .need_iso_hint = "Eine Kopie von %s als .iso-Datei.",
++    .welcome_text = "Bevor du spielst, muss das Spiel installiert werden. Der Launcher entpackt seine Dateien aus deinem Xbox-Live-Arcade-Paket; das ist nur einmal nötig.",
++    .need_iso = "Dein Xbox-Live-Arcade-Paket",
++    .need_iso_hint = "Deine Kopie von %s, ihre Xbox-360-Paketdatei (LIVE).",
+     .install_here = "Wird neben dem Launcher installiert",
+     .install_here_hint = "Die Dateien werden in den Ordner von %s entpackt.",
+     .need_space = "Benötigter freier Speicher",
+     .need_space_hint = "%s GB auf dem Laufwerk des Launchers (frei: %s GB).",
+     .own_copy = "Der Launcher enthält keine Spieldateien. Verwende eine Kopie, die dir gehört.",
+     .start = "Starten",
+-    .choose_title = "Wähle deine ISO",
+-    .choose_text = "Wähle die .iso-Datei von %s für Xbox 360. Wir prüfen vor dem Entpacken, ob es das richtige Spiel ist.",
+-    .drop_here = "Ziehe die .iso-Datei hierher",
++    .choose_title = "Wähle dein Paket",
++    .choose_text = "Wähle das Xbox-Live-Arcade-Paket von %s für Xbox 360 (sein Dateiname hat meist 40 Buchstaben und Ziffern, ohne Endung). Wir prüfen, ob es das richtige Spiel ist, bevor wir es entpacken.",
++    .drop_here = "Paketdatei hierher ziehen",
+     .checking_iso = "Wird geprüft…",
+-    .iso_valid = "Gültige ISO",
++    .iso_valid = "Gültiges Paket",
+     .iso_detail = "%s · Xbox 360 · %s",
+     .back = "Zurück",
+     .extract = "Entpacken und installieren",
+-    .wrong_game_title = "Diese ISO ist nicht das richtige Spiel",
++    .wrong_game_title = "Dieses Paket ist nicht das richtige Spiel",
+     .wrong_game_text = "Die Datei ist nicht %s für Xbox 360.",
+     .wrong_version_title = "Diese Version des Spiels wird nicht unterstützt",
+     .wrong_version_text = "Es ist %s, aber eine andere Version oder Region: Diese Rekompilierung benötigt die Version %s.",
+     .unreadable_title = "Die Datei kann nicht gelesen werden",
+-    .unreadable_text = "Sie ist kein Xbox-360-Disc-Image oder beschädigt.",
++    .unreadable_text = "Es ist kein Xbox-360-Paket, oder es ist beschädigt.",
+     .file_label = "Datei",
+     .detected_label = "Erkanntes Spiel",
+-    .detected_none = "Keins (keine Xbox-360-Disc)",
++    .detected_none = "Keines (nicht das Xbox-Live-Arcade-Paket des Spiels)",
+     .detected_no_xex = "Keine default.xex",
+     .choose_other = "Andere Datei wählen",
+     .or_drop = "oder ziehe sie in dieses Fenster",
+@@ -1135,16 +1135,16 @@ const Texts kGerman = {
+     .extracted_text = "Die Spieldateien liegen jetzt neben dem Launcher.",
+     .time_left = "Verbleibende Zeit: %s",
+     .current_file = "AKTUELLE DATEI",
+-    .iso_verified = "ISO geprüft: %s · Xbox 360",
++    .iso_verified = "Geprüftes Paket: %s · Xbox 360",
+     .cancel_install = "Installation abbrechen",
+     .continue_label = "Weiter",
+     .extract_failed_title = "Das Spiel konnte nicht entpackt werden",
+     .extract_failed_text = "%s: %s",
+     .done_title = "Alles bereit!",
+     .done_text = "Das Spiel wurde installiert. Spiel jetzt los oder prüfe zuerst die Anzeige-, Grafik- und Steuerungseinstellungen; du kannst sie jederzeit im Launcher ändern.",
+-    .delete_iso = "Du kannst die ISO-Datei jetzt löschen: Der Launcher braucht sie nicht mehr.",
++    .delete_iso = "Du kannst die Paketdatei löschen oder verschieben: Der Launcher braucht sie nicht mehr.",
+     .review_settings = "Einstellungen prüfen",
+-    .iso_filter = "Xbox-360-Disc-Image",
++    .iso_filter = "Xbox-Live-Arcade-Paket",
+     .decimal_separator = ",",
+ 
+     .game_missing = "%s wurde neben %s nicht gefunden.",
+@@ -1944,36 +1944,36 @@ const Texts kFrench = {
+     .full_history = "Voir l'historique complet",
+ 
+     .step_welcome = "Bienvenue",
+-    .step_iso = "Fichier ISO",
++    .step_iso = "Paquet du jeu",
+     .step_install = "Installation",
+     .step_done = "Prêt",
+     .welcome_title = "Bienvenue",
+-    .welcome_text = "Avant de jouer, il faut installer le jeu. Le launcher extrait les fichiers de votre ISO Xbox 360 ; vous n'aurez à le faire qu'une fois.",
+-    .need_iso = "Votre ISO Xbox 360",
+-    .need_iso_hint = "Une copie de %s au format .iso.",
++    .welcome_text = "Avant de jouer, le jeu doit être installé. Le lanceur extrait ses fichiers de votre paquet Xbox Live Arcade ; il suffit de le faire une fois.",
++    .need_iso = "Votre paquet Xbox Live Arcade",
++    .need_iso_hint = "Votre copie de %s, son fichier de paquet Xbox 360 (LIVE).",
+     .install_here = "Installé à côté du launcher",
+     .install_here_hint = "Les fichiers sont extraits dans le dossier de %s.",
+     .need_space = "Espace libre nécessaire",
+     .need_space_hint = "%s Go sur le disque du launcher (libres : %s Go).",
+     .own_copy = "Le launcher ne contient aucun fichier du jeu. Utilisez une copie qui vous appartient.",
+     .start = "Commencer",
+-    .choose_title = "Choisissez votre ISO",
+-    .choose_text = "Sélectionnez le fichier .iso de %s pour Xbox 360. Nous vérifierons que c'est le bon jeu avant de l'extraire.",
+-    .drop_here = "Glissez le fichier .iso ici",
++    .choose_title = "Choisissez votre paquet",
++    .choose_text = "Sélectionnez le paquet Xbox Live Arcade de %s pour Xbox 360 (son nom de fichier compte en général 40 lettres et chiffres, sans extension). Nous vérifierons que c'est le bon jeu avant de l'extraire.",
++    .drop_here = "Glissez le fichier du paquet ici",
+     .checking_iso = "Vérification…",
+-    .iso_valid = "ISO valide",
++    .iso_valid = "Paquet valide",
+     .iso_detail = "%s · Xbox 360 · %s",
+     .back = "Retour",
+     .extract = "Extraire et installer",
+-    .wrong_game_title = "Cet ISO n'est pas le bon jeu",
++    .wrong_game_title = "Ce paquet n'est pas le bon jeu",
+     .wrong_game_text = "Le fichier ne correspond pas à %s pour Xbox 360.",
+     .wrong_version_title = "Cette version du jeu n'est pas prise en charge",
+     .wrong_version_text = "C'est %s, mais d'une autre version ou région : cette recompilation nécessite la version %s.",
+     .unreadable_title = "Impossible de lire le fichier",
+-    .unreadable_text = "Ce n'est pas une image de disque Xbox 360, ou elle est endommagée.",
++    .unreadable_text = "Ce n'est pas un paquet Xbox 360, ou il est endommagé.",
+     .file_label = "Fichier",
+     .detected_label = "Jeu détecté",
+-    .detected_none = "Aucun (pas un disque Xbox 360)",
++    .detected_none = "Aucun (pas le paquet Xbox Live Arcade du jeu)",
+     .detected_no_xex = "Pas de default.xex",
+     .choose_other = "Choisir un autre fichier",
+     .or_drop = "ou glissez-le dans cette fenêtre",
+@@ -1984,16 +1984,16 @@ const Texts kFrench = {
+     .extracted_text = "Les fichiers du jeu sont maintenant à côté du launcher.",
+     .time_left = "Temps restant : %s",
+     .current_file = "FICHIER ACTUEL",
+-    .iso_verified = "ISO vérifié : %s · Xbox 360",
++    .iso_verified = "Paquet vérifié : %s · Xbox 360",
+     .cancel_install = "Annuler l'installation",
+     .continue_label = "Continuer",
+     .extract_failed_title = "Impossible d'extraire le jeu",
+     .extract_failed_text = "%s : %s",
+     .done_title = "Tout est prêt !",
+     .done_text = "Le jeu est installé. Jouez maintenant, ou vérifiez d'abord les paramètres d'affichage, graphiques et de commandes ; vous pourrez toujours les modifier dans le launcher.",
+-    .delete_iso = "Vous pouvez supprimer le fichier ISO si vous le souhaitez : le launcher n'en a plus besoin.",
++    .delete_iso = "Vous pouvez supprimer ou déplacer le fichier du paquet : le lanceur n'en a plus besoin.",
+     .review_settings = "Vérifier les paramètres",
+-    .iso_filter = "Image de disque Xbox 360",
++    .iso_filter = "Paquet Xbox Live Arcade",
+     .decimal_separator = ",",
+ 
+     .game_missing = "%s est introuvable à côté de %s.",
+@@ -2793,36 +2793,36 @@ const Texts kSpanish = {
+     .full_history = "Ver historial completo",
+ 
+     .step_welcome = "Bienvenida",
+-    .step_iso = "Archivo ISO",
++    .step_iso = "Paquete del juego",
+     .step_install = "Instalación",
+     .step_done = "Listo",
+     .welcome_title = "Bienvenido",
+-    .welcome_text = "Antes de jugar hay que instalar el juego. El launcher extrae los archivos desde tu ISO de Xbox 360; solo tendrás que hacerlo una vez.",
+-    .need_iso = "Tu ISO de Xbox 360",
+-    .need_iso_hint = "Una copia de %s en formato .iso.",
++    .welcome_text = "Antes de jugar hay que instalar el juego. El launcher extrae sus archivos de tu paquete de Xbox Live Arcade; solo hace falta hacerlo una vez.",
++    .need_iso = "Tu paquete de Xbox Live Arcade",
++    .need_iso_hint = "Tu copia de %s, su archivo de paquete de Xbox 360 (LIVE).",
+     .install_here = "Se instala junto al launcher",
+     .install_here_hint = "Los archivos se extraen en la carpeta de %s.",
+     .need_space = "Espacio libre necesario",
+     .need_space_hint = "%s GB en el disco donde está el launcher (libres: %s GB).",
+     .own_copy = "El launcher no incluye archivos del juego. Usa una copia que te pertenezca.",
+     .start = "Comenzar",
+-    .choose_title = "Elige tu ISO",
+-    .choose_text = "Selecciona el archivo .iso de %s para Xbox 360. Comprobaremos que sea el juego correcto antes de extraerlo.",
+-    .drop_here = "Arrastra el archivo .iso aquí",
++    .choose_title = "Elige tu paquete",
++    .choose_text = "Selecciona el paquete de Xbox Live Arcade de %s para Xbox 360 (su nombre de archivo suele tener 40 letras y números, sin extensión). Comprobaremos que es el juego correcto antes de extraerlo.",
++    .drop_here = "Arrastra aquí el archivo del paquete",
+     .checking_iso = "Verificando…",
+-    .iso_valid = "ISO válido",
++    .iso_valid = "Paquete válido",
+     .iso_detail = "%s · Xbox 360 · %s",
+     .back = "Atrás",
+     .extract = "Extraer e instalar",
+-    .wrong_game_title = "Este ISO no es el juego correcto",
++    .wrong_game_title = "Este paquete no es el juego correcto",
+     .wrong_game_text = "El archivo no corresponde a %s para Xbox 360.",
+     .wrong_version_title = "Esta versión del juego no es compatible",
+     .wrong_version_text = "Es %s, pero de otra versión o región: esta recompilación necesita la versión %s.",
+     .unreadable_title = "No se pudo leer el archivo",
+-    .unreadable_text = "No es una imagen de disco de Xbox 360, o está dañada.",
++    .unreadable_text = "No es un paquete de Xbox 360, o está dañado.",
+     .file_label = "Archivo",
+     .detected_label = "Juego detectado",
+-    .detected_none = "Ninguno (no es un disco de Xbox 360)",
++    .detected_none = "Ninguno (no es el paquete de Xbox Live Arcade del juego)",
+     .detected_no_xex = "Sin default.xex",
+     .choose_other = "Elegir otro archivo",
+     .or_drop = "o arrástralo a esta ventana",
+@@ -2833,16 +2833,16 @@ const Texts kSpanish = {
+     .extracted_text = "Los archivos del juego ya están junto al launcher.",
+     .time_left = "Tiempo restante: %s",
+     .current_file = "ARCHIVO ACTUAL",
+-    .iso_verified = "ISO verificado: %s · Xbox 360",
++    .iso_verified = "Paquete verificado: %s · Xbox 360",
+     .cancel_install = "Cancelar instalación",
+     .continue_label = "Continuar",
+     .extract_failed_title = "No se pudo extraer el juego",
+     .extract_failed_text = "%s: %s",
+     .done_title = "¡Todo listo!",
+     .done_text = "El juego se instaló correctamente. Puedes jugar ya o revisar primero los ajustes de pantalla, gráficos y controles; siempre podrás cambiarlos desde el launcher.",
+-    .delete_iso = "Ya puedes borrar el archivo ISO si quieres: el launcher no lo vuelve a necesitar.",
++    .delete_iso = "Puedes borrar o mover el archivo del paquete si quieres: el launcher ya no lo necesita.",
+     .review_settings = "Revisar ajustes",
+-    .iso_filter = "Imagen de disco de Xbox 360",
++    .iso_filter = "Paquete de Xbox Live Arcade",
+     .decimal_separator = ",",
+ 
+     .game_missing = "No se encontró %s junto a %s.",
+@@ -3641,36 +3641,36 @@ const Texts kItalian = {
+     .full_history = "Vedi la cronologia completa",
+ 
+     .step_welcome = "Benvenuto",
+-    .step_iso = "File ISO",
++    .step_iso = "Pacchetto del gioco",
+     .step_install = "Installazione",
+     .step_done = "Pronto",
+     .welcome_title = "Benvenuto",
+-    .welcome_text = "Prima di giocare bisogna installare il gioco. Il launcher estrae i file dalla tua ISO Xbox 360; dovrai farlo una sola volta.",
+-    .need_iso = "La tua ISO Xbox 360",
+-    .need_iso_hint = "Una copia di %s in formato .iso.",
++    .welcome_text = "Prima di giocare, il gioco va installato. Il launcher estrae i suoi file dal tuo pacchetto Xbox Live Arcade; basta farlo una volta.",
++    .need_iso = "Il tuo pacchetto Xbox Live Arcade",
++    .need_iso_hint = "La tua copia di %s, il suo file di pacchetto Xbox 360 (LIVE).",
+     .install_here = "Si installa accanto al launcher",
+     .install_here_hint = "I file vengono estratti nella cartella di %s.",
+     .need_space = "Spazio libero necessario",
+     .need_space_hint = "%s GB sul disco del launcher (liberi: %s GB).",
+     .own_copy = "Il launcher non include file del gioco. Usa una copia di tua proprietà.",
+     .start = "Inizia",
+-    .choose_title = "Scegli la tua ISO",
+-    .choose_text = "Seleziona il file .iso di %s per Xbox 360. Verificheremo che sia il gioco giusto prima di estrarlo.",
+-    .drop_here = "Trascina qui il file .iso",
++    .choose_title = "Scegli il tuo pacchetto",
++    .choose_text = "Seleziona il pacchetto Xbox Live Arcade di %s per Xbox 360 (il nome del file è di solito di 40 lettere e cifre, senza estensione). Controlleremo che sia il gioco giusto prima di estrarlo.",
++    .drop_here = "Trascina qui il file del pacchetto",
+     .checking_iso = "Verifica…",
+-    .iso_valid = "ISO valida",
++    .iso_valid = "Pacchetto valido",
+     .iso_detail = "%s · Xbox 360 · %s",
+     .back = "Indietro",
+     .extract = "Estrai e installa",
+-    .wrong_game_title = "Questa ISO non è il gioco giusto",
++    .wrong_game_title = "Questo pacchetto non è il gioco giusto",
+     .wrong_game_text = "Il file non corrisponde a %s per Xbox 360.",
+     .wrong_version_title = "Questa versione del gioco non è supportata",
+     .wrong_version_text = "È %s, ma di un'altra versione o regione: questa ricompilazione richiede la versione %s.",
+     .unreadable_title = "Impossibile leggere il file",
+-    .unreadable_text = "Non è un'immagine disco Xbox 360, oppure è danneggiata.",
++    .unreadable_text = "Non è un pacchetto Xbox 360, oppure è danneggiato.",
+     .file_label = "File",
+     .detected_label = "Gioco rilevato",
+-    .detected_none = "Nessuno (non è un disco Xbox 360)",
++    .detected_none = "Nessuno (non è il pacchetto Xbox Live Arcade del gioco)",
+     .detected_no_xex = "Nessun default.xex",
+     .choose_other = "Scegli un altro file",
+     .or_drop = "o trascinalo in questa finestra",
+@@ -3681,16 +3681,16 @@ const Texts kItalian = {
+     .extracted_text = "I file del gioco ora sono accanto al launcher.",
+     .time_left = "Tempo rimanente: %s",
+     .current_file = "FILE ATTUALE",
+-    .iso_verified = "ISO verificata: %s · Xbox 360",
++    .iso_verified = "Pacchetto verificato: %s · Xbox 360",
+     .cancel_install = "Annulla installazione",
+     .continue_label = "Continua",
+     .extract_failed_title = "Impossibile estrarre il gioco",
+     .extract_failed_text = "%s: %s",
+     .done_title = "Tutto pronto!",
+     .done_text = "Il gioco è stato installato. Gioca subito o controlla prima le impostazioni dello schermo, grafica e controlli; potrai sempre cambiarle dal launcher.",
+-    .delete_iso = "Ora puoi eliminare il file ISO se vuoi: il launcher non ne ha più bisogno.",
++    .delete_iso = "Puoi eliminare o spostare il file del pacchetto se vuoi: il launcher non ne ha più bisogno.",
+     .review_settings = "Controlla impostazioni",
+-    .iso_filter = "Immagine disco Xbox 360",
++    .iso_filter = "Pacchetto Xbox Live Arcade",
+     .decimal_separator = ",",
+ 
+     .game_missing = "%s non trovato accanto a %s.",
