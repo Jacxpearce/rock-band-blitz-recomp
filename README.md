@@ -1,4 +1,4 @@
-# Rock Band Blitz NXR
+# Rock Band Blitz Recomp
 
 Rock Band Blitz (Xbox 360) running natively on Windows: a static recompilation made with the
 [ReXGlue SDK](https://github.com/ElGuslml/rexglue-sdk) (its `recomp` branch), drawn on Vulkan by
