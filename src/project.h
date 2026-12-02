@@ -3,7 +3,13 @@
 #pragma once
 
 #define GAME_TITLE "Rock Band Blitz"
+#ifdef _WIN32
 #define GAME_EXE "rbb.exe"
+#define GAME_EXE_SUFFIX ".exe"
+#else
+#define GAME_EXE "rbb"
+#define GAME_EXE_SUFFIX ""
+#endif
 #define GAME_LAUNCHER "Rock Band Blitz Launcher"
 #define GAME_XEX "default.xex"
 // rbb.toml: the game's base settings (src/rbb_app.h writes the defaults). rbb_options.toml: what the launcher

@@ -1,16 +1,16 @@
-# Builds Rock Band Blitz with NativeXRenderer (this folder, RBBNXR) and prints the command to run it.
+# Builds Rock Band Blitz with NativeXRenderer (this folder, RBBRecomp) and prints the command to run it.
 #
 # Run from a NEW PowerShell window:
-#   powershell -ExecutionPolicy Bypass -File D:\RockBandBlitz_extracted\RBBNXR\tools\build.ps1
+#   powershell -ExecutionPolicy Bypass -File D:\RockBandBlitz_extracted\RBBRecomp\tools\build.ps1
 #
-# It fetches, into this folder:
+# It fetches, into this folder (and Onyx's command line for the launcher's Convert tab, into onyx\ next to it):
 #   thirdparty\rexglue-sdk   ElGuslml/rexglue-sdk, branch recomp (the SDK with the changes NativeXRenderer
 #                            needs), at $SdkCommit, plus patches\rexglue-sdk-rbb.patch
 #   native_x_renderer        ElGuslml/NativeXRenderer at $NxrCommit, plus patches\native-x-renderer-rbb.patch
 #   recomp_launcher          ElGuslml/RecompLauncher at $LauncherCommit, plus patches\recomp-launcher-rbb.patch
 #                            (Rock Band Blitz Launcher.exe)
 # then configures and builds (the SDK is built from source as part of the game; the first build takes a long
-# time). Logs go to RBBNXR\build-logs\. Re-running skips work that is already done.
+# time). Logs go to RBBRecomp\build-logs\. Re-running skips work that is already done.
 # The previous build in RBBRex is left as it is.
 
 param(
@@ -20,11 +20,12 @@ param(
     [switch]$SkipFetch,         # use thirdparty\rexglue-sdk and native_x_renderer as they are
     [switch]$BlitzUltimate,     # also build the Blitz Ultimate mod's patch archive on this PC (Mods tab)
     [switch]$KeepUltimateBranding, # with -BlitzUltimate: keep the mod's startup splash and its main menu logo
-    [switch]$Public             # build the shareable package (package\): no game files or keys in it
+    [switch]$Public,            # build the shareable package (package\): no game files or keys in it
+    [string]$OnyxVersion = '20261111' # Onyx's command line for the launcher's Convert tab (github.com/mtolly/onyx)
 )
 
 $ErrorActionPreference = 'Continue'
-$ProjectDir = Split-Path -Parent $PSScriptRoot           # ...\RBBNXR
+$ProjectDir = Split-Path -Parent $PSScriptRoot           # ...\RBBRecomp
 $GameRoot   = Split-Path -Parent $ProjectDir             # ...\RockBandBlitz_extracted
 $SdkDir     = Join-Path $ProjectDir 'thirdparty\rexglue-sdk'
 $NxrDir     = Join-Path $ProjectDir 'native_x_renderer'
@@ -155,12 +156,57 @@ if ($Public) {
 }
 Pop-Location
 
+# --- Onyx (the launcher's Convert tab) ------------------------------------------------------
+# Onyx's command-line build for Windows (github.com/mtolly/onyx, GPL v3, its release $OnyxVersion), in onyx\ next to
+# the launcher: it makes Clone Hero songs into Rock Band 3 packages. Downloaded once into out\onyx\, then copied.
+function Install-Onyx([string]$Folder) {
+    $name = "onyx-command-line-$OnyxVersion-windows-x64"
+    $cache = Join-Path $ProjectDir 'out\onyx'
+    $zip = Join-Path $cache "$name.zip"
+    $dest = Join-Path $Folder 'onyx'
+    $stamp = Join-Path $dest 'onyx-version.txt'
+    if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $OnyxVersion)) { return }
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    if (-not (Test-Path $zip)) {
+        Write-Host "Onyx: downloading $name.zip"
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/mtolly/onyx/releases/download/$OnyxVersion/$name.zip" -OutFile "$zip.part"
+            Move-Item -Force "$zip.part" $zip
+        } catch {
+            Write-Host "Onyx: the download failed ($($_.Exception.Message)). The Convert tab says Onyx is missing until it is in $dest." -ForegroundColor Yellow
+            Remove-Item -Force "$zip.part" -ErrorAction SilentlyContinue
+            return
+        }
+    }
+    $unpacked = Join-Path $cache $name
+    if (-not (Test-Path (Join-Path $unpacked 'onyx.exe'))) {
+        if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+        Expand-Archive -Path $zip -DestinationPath $cache -Force
+    }
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+    Copy-Item -Recurse $unpacked $dest
+    @"
+Onyx $OnyxVersion, the command-line build for Windows, by Michael Tolly: https://github.com/mtolly/onyx
+Free software under the GNU General Public License v3 (LICENSE.txt). Its source code, this release's:
+https://github.com/mtolly/onyx/tree/$OnyxVersion
+The launcher's Convert tab runs it (onyx.exe import, onyx.exe build) to make Clone Hero songs into Rock Band 3 packages.
+"@ | Set-Content -Path (Join-Path $dest 'ABOUT ONYX.txt') -Encoding ascii
+    $OnyxVersion | Set-Content -Path $stamp -Encoding ascii
+    Write-Host "Onyx ${OnyxVersion}: in $dest" -ForegroundColor Green
+}
+Install-Onyx (Join-Path $ProjectDir $(if ($Public) { 'out\build\public' } else { 'out\build\win-amd64-release' }))
+
 # --- The shareable package (-Public) ----------------------------------------------------
-# package\Rock Band Blitz NXR\ and a .zip of it: the two executables, the runtime DLLs, the licenses and a README.
+# package\RBBRecomp-<version>\ and a .zip of it (the version from res\version.h): the two executables, the runtime DLLs, the licenses and a README.
 # Nothing of the game: the player puts their own copy in assets\. Checked below for any game file type.
 if ($Public) {
     $PackageRoot = Join-Path $ProjectDir 'package'
-    $PackageDir = Join-Path $PackageRoot 'Rock Band Blitz NXR'
+    $RecompVersion = '0.0.0'
+    $versionLine = Select-String -Path (Join-Path $ProjectDir 'res\version.h') -Pattern 'RECOMP_VERSION_STR\s+"([^"]+)"' | Select-Object -First 1
+    if ($versionLine) { $RecompVersion = $versionLine.Matches[0].Groups[1].Value }
+    $PackageName = "RBBRecomp-$RecompVersion"
+    $PackageDir = Join-Path $PackageRoot $PackageName
     if (Test-Path $PackageDir) { Remove-Item -Recurse -Force $PackageDir }
     New-Item -ItemType Directory -Force -Path (Join-Path $PackageDir 'assets'), (Join-Path $PackageDir 'licenses') | Out-Null
     foreach ($file in @('rbb.exe', 'Rock Band Blitz Launcher.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'rexsteam.exe',
@@ -179,13 +225,21 @@ if ($Public) {
     }
     Copy-Item (Join-Path $LauncherDir 'LICENSE') (Join-Path $licenses 'RecompLauncher-LICENSE.txt') -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $LauncherDir 'fonts\OFL-*.txt') $licenses -ErrorAction SilentlyContinue
+    # Onyx (the Convert tab), a program of its own with its license and where its source is.
+    $onyx = Join-Path $PublicDir 'onyx'
+    if (Test-Path (Join-Path $onyx 'onyx.exe')) {
+        Copy-Item -Recurse $onyx (Join-Path $PackageDir 'onyx')
+        Copy-Item (Join-Path $onyx 'LICENSE.txt') (Join-Path $licenses 'Onyx-LICENSE.txt') -ErrorAction SilentlyContinue
+    } else {
+        Write-Host 'Package: Onyx not found in the build; the Convert tab will say it is missing.' -ForegroundColor Yellow
+    }
     @"
 The launcher installs your own copy of Rock Band Blitz here from its Xbox Live Arcade package. Or put the
 package's contents here yourself, with default.xex and the gen folder directly in this folder.
 The game is not included.
 "@ | Set-Content -Path (Join-Path $PackageDir 'assets\PUT YOUR GAME FILES HERE.txt') -Encoding ascii
     @"
-Rock Band Blitz NXR - Rock Band Blitz (Xbox 360) running natively on Windows, drawn with Vulkan.
+RBBRecomp $RecompVersion - Rock Band Blitz (Xbox 360) running natively on Windows, drawn with Vulkan.
 
 THE GAME IS NOT INCLUDED. You need your own copy of Rock Band Blitz for Xbox 360.
 
@@ -198,6 +252,8 @@ Setup
    method: the key as stored in default.xex, then its real key, each as 32 hex digits). Not included.
 3. In the launcher: graphics, frame rate, ultrawide, controls and your DLC folder.
    Press Play.
+4. Optional: the Convert tab makes Clone Hero songs (song folders, .sng files) into Rock Band 3 packages, in
+   the "RB3-Blitz Conversions" folder of your DLC folder. It uses Onyx (onyx\, github.com/mtolly/onyx, GPL v3).
 
 Requirements: Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card, a CPU with SSE4.2.
 
@@ -205,14 +261,17 @@ Settings and saves are kept in userdata\ next to rbb.exe. Licenses of the includ
 Rock Band Blitz is a trademark of its owners; this project is not affiliated with or endorsed by them.
 "@ | Set-Content -Path (Join-Path $PackageDir 'README.txt') -Encoding ascii
     # Nothing of the game: no archive, header, executable image, song or picture of it.
+    # (Onyx's own folder aside: its pictures and files are its program's, not the game's.)
+    $onyxDir = Join-Path $PackageDir 'onyx'
     $gameFiles = Get-ChildItem -Path $PackageDir -Recurse -File |
+        Where-Object { -not $_.FullName.StartsWith($onyxDir + [IO.Path]::DirectorySeparatorChar) } |
         Where-Object { $_.Extension -in @('.ark', '.hdr', '.xex', '.mogg', '.milo', '.png', '.dta', '.dtb', '.ico', '.map', '.dmp') -or $_.Name -eq 'mogg_keys.txt' }
     if ($gameFiles) {
         Write-Host 'Package: files that must not be shared were found; nothing zipped:' -ForegroundColor Red
         $gameFiles | ForEach-Object { Write-Host "  $($_.FullName)" }
         exit 1
     }
-    $zip = Join-Path $PackageRoot 'Rock Band Blitz NXR.zip'
+    $zip = Join-Path $PackageRoot "$PackageName.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     Compress-Archive -Path $PackageDir -DestinationPath $zip
     Write-Host "`nPackage: $PackageDir" -ForegroundColor Green

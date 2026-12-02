@@ -21,7 +21,7 @@ endif()
 set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk" CACHE PATH "Path to the rexglue-sdk source tree")
 if(NOT EXISTS "${REXSDK_DIR}/RECOMP.md")
     message(FATAL_ERROR
-        "The ReXGlue SDK (${REXSDK_DIR}) is missing or not ElGuslml's recomp branch. Run tools/build.ps1.")
+        "The ReXGlue SDK (${REXSDK_DIR}) is missing or not ElGuslml's recomp branch. Run tools/build.ps1 (tools/build-linux.sh on Linux).")
 endif()
 
 # Vulkan only.
@@ -80,11 +80,31 @@ native_x_renderer_copy_runtime(rbb)   # NVIDIA's DLSS runtime next to the execut
 # rex_app.h needs Dear ImGui's headers when the SDK is built from source (the symbols come from rexruntime).
 target_include_directories(rbb PRIVATE "${REXSDK_DIR}/thirdparty/imgui" src res)
 
-# Crash reports (src/crash_handler.cpp): dbghelp for the minidump, and the linker's map next to rbb.exe, from which
-# the report names the recompiled game's functions (sub_<guest address>).
+# Crash reports (src/crash_handler.cpp): dbghelp for the minidump, and the linker's map next to rbb.exe (rbb on
+# Linux), from which the report names the recompiled game's functions (sub_<guest address>).
 if(WIN32)
     target_link_libraries(rbb PRIVATE dbghelp)
     target_link_options(rbb PRIVATE "LINKER:/MAP:$<TARGET_FILE_DIR:rbb>/rbb.map")
+else()
+    # Linux: the SDK's shared libraries (librexruntime.so, the GPU plugin) and the build container's C++ library
+    # (tools/build-linux.sh copies libstdc++.so.6 and libgcc_s.so.1: SteamOS's may be older) next to rbb, found from
+    # there wherever the folder is copied. DT_RPATH, which the shared libraries' own dependencies follow too.
+    set_target_properties(rbb PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+    target_link_options(rbb PRIVATE "LINKER:--disable-new-dtags")
+    # The SDK stages its shared runtime next to the game on Windows (and macOS) only: here too, so that the build
+    # folder runs as it is.
+    foreach(runtime_library rex::runtime rexruntime rex::TracyClient TracyClient)
+        if(TARGET ${runtime_library})
+            get_target_property(runtime_type ${runtime_library} TYPE)
+            if(runtime_type STREQUAL "SHARED_LIBRARY")
+                add_custom_command(TARGET rbb POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:${runtime_library}> $<TARGET_FILE_DIR:rbb>
+                    VERBATIM)
+            endif()
+        endif()
+    endforeach()
+    # The crash report's names (src/crash_handler.cpp): ld.lld's map next to rbb.
+    target_link_options(rbb PRIVATE -fuse-ld=lld "LINKER:-Map=$<TARGET_FILE_DIR:rbb>/rbb.map")
 endif()
 
 # The public package (tools/build.ps1 -Public): no game data of any kind in the executables. Without this machine's
@@ -104,26 +124,27 @@ endif()
 # next to rbb.exe, which reads it at start (src/options.cpp). Its Play button starts rbb.exe. The game's own profile
 # is launcher/game.h, game.cpp, palette.h and art/; its resources res/launcher.rc.
 set(RECOMP_LAUNCHER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/recomp_launcher" CACHE PATH "The RecompLauncher tree")
+# Linux (the Steam Deck, tools/build-linux.sh): the launcher too, drawn with SDL's GPU API (the recomp_launcher patch).
+if(NOT EXISTS "${RECOMP_LAUNCHER_DIR}/RecompLauncher.cmake")
+    message(FATAL_ERROR "RecompLauncher (${RECOMP_LAUNCHER_DIR}) is missing. Run tools/build.ps1 (tools/build-linux.sh on Linux).")
+endif()
+include("${RECOMP_LAUNCHER_DIR}/RecompLauncher.cmake")
+# A development build reads this machine's game folder; the public package asks the player for their own.
+set(RBB_LAUNCHER_GAME_ROOT "")
+if(NOT RBB_PUBLIC)
+    set(RBB_LAUNCHER_GAME_ROOT DEFAULT_GAME_ROOT "${RBB_GAME_ROOT}")
+endif()
+recomp_launcher_add(rbb_launcher
+    OUTPUT_NAME "Rock Band Blitz Launcher"
+    GAME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/launcher"
+    RC "${CMAKE_CURRENT_SOURCE_DIR}/res/launcher.rc"
+    SDK_DIR "${REXSDK_DIR}"
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/res"
+    ${RBB_LAUNCHER_GAME_ROOT})
+# The game reads which of the launcher's player profiles it runs with (src/options.cpp, ConfigureProfile).
+recomp_launcher_add_profiles(rbb SDK_DIR "${REXSDK_DIR}")
+add_dependencies(rbb rbb_launcher)
 if(WIN32)
-    if(NOT EXISTS "${RECOMP_LAUNCHER_DIR}/RecompLauncher.cmake")
-        message(FATAL_ERROR "RecompLauncher (${RECOMP_LAUNCHER_DIR}) is missing. Run tools/build.ps1.")
-    endif()
-    include("${RECOMP_LAUNCHER_DIR}/RecompLauncher.cmake")
-    # A development build reads this machine's game folder; the public package asks the player for their own.
-    set(RBB_LAUNCHER_GAME_ROOT "")
-    if(NOT RBB_PUBLIC)
-        set(RBB_LAUNCHER_GAME_ROOT DEFAULT_GAME_ROOT "${RBB_GAME_ROOT}")
-    endif()
-    recomp_launcher_add(rbb_launcher
-        OUTPUT_NAME "Rock Band Blitz Launcher"
-        GAME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/launcher"
-        RC "${CMAKE_CURRENT_SOURCE_DIR}/res/launcher.rc"
-        SDK_DIR "${REXSDK_DIR}"
-        INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/res"
-        ${RBB_LAUNCHER_GAME_ROOT})
-    # The game reads which of the launcher's player profiles it runs with (src/options.cpp, ConfigureProfile).
-    recomp_launcher_add_profiles(rbb SDK_DIR "${REXSDK_DIR}")
-    add_dependencies(rbb rbb_launcher)
     # rbb.exe's file properties and icon (res/game.rc). res/icon.ico is the project's own drum icon (res/icon.svg,
     # drawn for this project), in both executables and the public package.
     target_sources(rbb PRIVATE res/game.rc)

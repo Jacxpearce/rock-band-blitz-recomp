@@ -11,6 +11,54 @@ index 3c1b624d..f3583fc7 100644
  
      kLoadShaderCount,
      kLoadShaderIndexUnknown = kLoadShaderCount,
+diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
+index 8b1c76a3..69f87ab1 100644
+--- a/src/core/exception_handler_posix.cpp
++++ b/src/core/exception_handler_posix.cpp
+@@ -417,6 +417,16 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+       return;
+     }
+   }
++
++  // RBB: no handler took it (a real crash, not guest memory): the action from before the SDK's (the game's crash
++  // report, else the system's default) takes the fault when the instruction runs again. Returning alone ran the same
++  // faulting instruction forever, a frozen game instead of a crash.
++  struct sigaction* original = &original_sigsegv_handler_;
++  if (signal_number == SIGILL) original = &original_sigill_handler_;
++#if REX_PLATFORM_MAC
++  if (signal_number == SIGBUS) original = &original_sigbus_handler_;
++#endif
++  sigaction(signal_number, original, nullptr);
+ }
+ 
+ void ExceptionHandler::Install(Handler fn, void* data) {
+diff --git a/src/core/filesystem_posix.cpp b/src/core/filesystem_posix.cpp
+index ef5bdf4e..2c107d50 100644
+--- a/src/core/filesystem_posix.cpp
++++ b/src/core/filesystem_posix.cpp
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay & Rien Gupta, 2026 - Adapted for ReXGlue runtime (POSIX + macOS)
+  */
+ 
++#include <cstdlib>
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -93,8 +94,13 @@ std::filesystem::path GetExecutablePath() {
+   return ec ? std::filesystem::path(executable_path) : canonical_path;
+ #else
+   char buff[FILENAME_MAX] = "";
+-  readlink("/proc/self/exe", buff, FILENAME_MAX);
++  readlink("/proc/self/exe", buff, FILENAME_MAX - 1);
+   std::string s(buff);
++  // RBB: RECOMP_APP_HOME, set by an AppImage's AppRun: the program's files are linked into that writable folder (its
++  // own lives in a read-only mount), which then stands for the executable's folder (user data, config, plugins).
++  if (const char* home = std::getenv("RECOMP_APP_HOME"); home && *home == '/') {
++    return std::filesystem::path(home) / std::filesystem::path(s).filename();
++  }
+   return s;
+ #endif
+ }
 diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
 index 3e6a477d..46bd4912 100644
 --- a/src/graphics/pipeline/texture/cache.cpp
@@ -898,16 +946,106 @@ index ecbd940d..91134914 100644
      load_shader_code_scaled[kLoadShaderIndexDepthUnorm] =
          std::make_pair(shaders::texture_load_depth_unorm_scaled_cs,
                         sizeof(shaders::texture_load_depth_unorm_scaled_cs));
+diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
+index c14c88c5..fabc07e9 100644
+--- a/src/system/xam/content_manager.cpp
++++ b/src/system/xam/content_manager.cpp
+@@ -266,7 +266,10 @@ void ContentManager::ListContentPackages(uint32_t device_id, uint32_t title_id,
+       continue;
+     }
+     auto header = rex::filesystem::StfsContainerDevice::ReadPackageHeader(path);
+-    if (!header || header->metadata.content_type != XContentType::kMarketplaceContent) {
++    // RBB: the launcher lists downloadable content, and song packs made as saved games (custom and converted packs
++    // in a 00000001 folder), which the game reads as its downloadable content.
++    if (!header || (header->metadata.content_type != XContentType::kMarketplaceContent &&
++                    header->metadata.content_type != XContentType::kSavedGame)) {
+       REXSYS_WARN("Content package {} skipped: not downloadable content", line);
+       ++skipped;
+       continue;
+diff --git a/src/ui/renderdoc_api.cpp b/src/ui/renderdoc_api.cpp
+index e1a5287c..21cd72ff 100644
+--- a/src/ui/renderdoc_api.cpp
++++ b/src/ui/renderdoc_api.cpp
+@@ -12,6 +12,10 @@
+ #include <rex/logging.h>
+ #include <rex/ui/renderdoc_api.h>
+ 
++#if REX_PLATFORM_LINUX
++#include <dlfcn.h>
++#endif
++
+ namespace rex {
+ namespace ui {
+ 
+@@ -28,6 +32,16 @@ std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
+   // Try to load the RenderDoc library. If RenderDoc is attached, the library
+   // should already be loaded into the process and this will increment the
+   // reference count. If not attached, the load will fail and we return nullptr.
++#if REX_PLATFORM_LINUX
++  // Only when RenderDoc has already put its library in the process (a capture started from RenderDoc): on SteamOS
++  // librenderdoc.so is installed system-wide, and loading it here would start RenderDoc's capture overlay in
++  // every run.
++  if (void* loaded = dlopen(platform::lib_names::kRenderDoc, RTLD_NOW | RTLD_NOLOAD)) {
++    dlclose(loaded);
++  } else {
++    return nullptr;
++  }
++#endif
+   if (!renderdoc_api->library_.Load(platform::lib_names::kRenderDoc)) {
+     return nullptr;
+   }
+diff --git a/src/ui/window_sdl.cpp b/src/ui/window_sdl.cpp
+index e39f857d..7a501489 100644
+--- a/src/ui/window_sdl.cpp
++++ b/src/ui/window_sdl.cpp
+@@ -185,7 +185,9 @@ void* WindowSDL::GetNativeWindowHandle() const {
+   return SDL_GetPointerProperty(SDL_GetWindowProperties(sdl_window_),
+                                 SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+ #else
+-  return nullptr;
++  // Elsewhere the SDL_Window itself: its user reads the Wayland or X11 handles from its properties
++  // (NativeXRenderer on Linux, RBBRecomp's port).
++  return sdl_window_;
+ #endif
+ }
+ 
 diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
-index 3114a809..dfe0e677 100644
+index 3114a809..05a788f2 100644
 --- a/thirdparty/CMakeLists.txt
 +++ b/thirdparty/CMakeLists.txt
-@@ -126,7 +126,7 @@ target_compile_options(aes128 PRIVATE -w)
+@@ -125,8 +125,9 @@ target_include_directories(aes128 PUBLIC
+ target_compile_options(aes128 PRIVATE -w)
  
  # libmspack - LZX decompression (only lzxd.c needed for XEX decompression)
- # Uses cabextract version which has all needed headers in one place
+-# Uses cabextract version which has all needed headers in one place
 -set(MSPACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libmspack/cabextract/mspack")
-+set(MSPACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libmspack/libmspack/mspack")  # RBB: the real files, not cabextract's symlinks (a Windows checkout writes those as text)
++# RBB: the library's own folder, not cabextract/mspack: that one holds only symbolic links to it, which Git on
++# Windows checks out as text files (without Developer Mode or core.symlinks), and lzxd.c then fails to compile.
++set(MSPACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libmspack/libmspack/mspack")
  add_library(mspack STATIC
      ${MSPACK_DIR}/lzxd.c
  )
+@@ -290,7 +291,7 @@ set(SDL_DUMMYVIDEO OFF CACHE BOOL "" FORCE)
+ 
+ # Linux video and audio backends. Both video drivers are always built so the
+ # one in use stays a runtime choice.
+-if(UNIX AND NOT APPLE)
++if(UNIX AND NOT APPLE AND NOT REXLOCAL_HEADLESS)
+     set(SDL_X11               ON  CACHE BOOL "" FORCE)
+     set(SDL_WAYLAND           ON  CACHE BOOL "" FORCE)
+     set(SDL_ALSA              ON  CACHE BOOL "" FORCE)
+@@ -301,6 +302,14 @@ if(UNIX AND NOT APPLE)
+     set(SDL_PIPEWIRE_SHARED   ON  CACHE BOOL "" FORCE)
+ endif()
+ 
++if(REXLOCAL_HEADLESS)
++  foreach(v X11 WAYLAND ALSA PULSEAUDIO PIPEWIRE JACK SNDIO)
++    set(SDL_${v} OFF CACHE BOOL "" FORCE)
++  endforeach()
++  set(SDL_DUMMYVIDEO ON CACHE BOOL "" FORCE)
++  set(SDL_DUMMYAUDIO ON CACHE BOOL "" FORCE)
++endif()
++
+ # GameInput's API 3 header (thirdparty/gameinput, MIT): SDL reads Xbox One guitars and drums (GIP devices, neither
+ # XInput nor HID) through GameInput's raw reports only when built against API 3, and the Windows SDK's GameInput.h is
+ # API 0. SDL's check compiles the header as C, which API 3 refuses (it is C++ only), so its result is given here.

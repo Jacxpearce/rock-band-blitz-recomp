@@ -90,6 +90,15 @@ void Collect(rex::filesystem::Entry* entry, std::vector<Item>& files, std::vecto
   }
 }
 
+// The device's paths use backslashes; on Linux a backslash is an ordinary character in a file name, so they become
+// slashes there (gen\\main_xbox.hdr is gen/main_xbox.hdr, not one file named "gen\\main_xbox.hdr").
+std::filesystem::path HostRelative(std::string path) {
+#ifndef _WIN32
+  std::replace(path.begin(), path.end(), '\\', '/');
+#endif
+  return rex::to_path(path);
+}
+
 bool Extract() {
   const std::filesystem::path package = rex::to_path(REXCVAR_GET(extract_game_package));
   const std::filesystem::path destination = rex::to_path(REXCVAR_GET(extract_game_package_to));
@@ -125,12 +134,12 @@ bool Extract() {
 
   std::error_code ec;
   std::filesystem::create_directories(destination, ec);
-  for (const std::string& folder : folders) std::filesystem::create_directories(destination / rex::to_path(folder), ec);
+  for (const std::string& folder : folders) std::filesystem::create_directories(destination / HostRelative(folder), ec);
   std::vector<uint8_t> buffer(4u << 20);
   uint64_t done = 0;
   for (const Item& item : files) {
     Emit("file " + std::to_string(done) + " " + item.path);
-    const std::filesystem::path target = destination / rex::to_path(item.path);
+    const std::filesystem::path target = destination / HostRelative(item.path);
     std::filesystem::path part = target;
     part += ".part";
     rex::filesystem::File* in = nullptr;
@@ -175,6 +184,36 @@ bool Extract() {
 }  // namespace
 
 namespace rbb {
+
+void RepairInstalledNames(const std::filesystem::path& game_root) {
+#ifndef _WIN32
+  // Linux builds before this fix wrote each file of a subfolder as one file named "gen\\main_xbox.hdr" in the
+  // game's folder: moved where they belong.
+  std::error_code ec;
+  std::vector<std::filesystem::path> wrong;
+  for (const auto& entry : std::filesystem::directory_iterator(game_root, ec)) {
+    if (entry.path().filename().string().find('\\') != std::string::npos) wrong.push_back(entry.path());
+  }
+  int moved = 0;
+  for (const auto& from : wrong) {
+    const std::filesystem::path to = game_root / HostRelative(from.filename().string());
+    std::filesystem::create_directories(to.parent_path(), ec);
+    if (std::filesystem::exists(to, ec)) {
+      std::filesystem::remove(from, ec);
+      continue;
+    }
+    std::filesystem::rename(from, to, ec);
+    if (ec) {
+      REXLOG_ERROR("[install] could not move {} to {}: {}", rex::path_to_utf8(from), rex::path_to_utf8(to), ec.message());
+    } else {
+      ++moved;
+    }
+  }
+  if (moved) REXLOG_INFO("[install] {} files of an earlier Linux installation moved into their folders", moved);
+#else
+  (void)game_root;
+#endif
+}
 
 bool PackageInstallRequested() { return !REXCVAR_GET(extract_game_package).empty(); }
 

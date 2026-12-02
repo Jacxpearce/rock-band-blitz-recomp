@@ -32,7 +32,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Rock Band Blitz Launcher - options for rbb.exe"
       VALUE "FileVersion", RECOMP_LAUNCHER_VERSION_STR
-      VALUE "ProductName", "RBBNXR"
+      VALUE "ProductName", "RBBRecomp"
       VALUE "ProductVersion", RECOMP_VERSION_STR
       VALUE "OriginalFilename", "Rock Band Blitz Launcher.exe"
     END

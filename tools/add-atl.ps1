@@ -1,6 +1,6 @@
 # Adds ATL (the "C++ ATL for latest build tools" component) to the installed Visual Studio Build Tools.
 # NativeXRenderer's DiligentCore includes atlbase.h. Run once; it asks for administrator rights:
-#   powershell -ExecutionPolicy Bypass -File D:\RockBandBlitz_extracted\RBBNXR\tools\add-atl.ps1
+#   powershell -ExecutionPolicy Bypass -File D:\RockBandBlitz_extracted\RBBRecomp\tools\add-atl.ps1
 
 $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
 $vswhere   = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

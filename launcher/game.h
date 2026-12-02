@@ -19,7 +19,7 @@ namespace launcher::game {
 
 inline constexpr const char* kName = GAME_TITLE;
 inline constexpr const char* kRecompExecutable = GAME_EXE;
-inline constexpr const char* kLauncherExecutable = GAME_LAUNCHER ".exe";
+inline constexpr const char* kLauncherExecutable = GAME_LAUNCHER GAME_EXE_SUFFIX;
 inline constexpr const char* kLauncherName = GAME_LAUNCHER;
 inline constexpr const char* kConfigFile = GAME_CONFIG;
 inline constexpr const char* kOptionsFile = GAME_OPTIONS;
@@ -99,6 +99,9 @@ inline constexpr std::array<Toggle, 1> kToggles{{
 // taken as it comes, a pack made for it (recomp_launcher patch, mod_packs.cpp), and the game reads it as its update
 // (src/mods.cpp, ConfigureModPacks).
 inline constexpr bool kHasModPacks = true;
+// The Convert tab: Clone Hero songs and .sng files made into rb3con packages by Onyx, into <DLC folder>\RB3-Blitz Conversions
+// (tools/build.ps1 and tools/build-linux.sh put Onyx's command line in onyx\ next to the launcher).
+inline constexpr bool kHasConvert = true;
 inline constexpr std::array<Choice, 0> kChoices{};
 inline constexpr bool kHighwayPreview = false;
 inline constexpr HighwayGallery kHighwayGallery{};

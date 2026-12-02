@@ -17,9 +17,9 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Rock Band Blitz - RBBNXR"
+      VALUE "FileDescription", "Rock Band Blitz - RBBRecomp"
       VALUE "FileVersion", RECOMP_VERSION_STR
-      VALUE "ProductName", "RBBNXR"
+      VALUE "ProductName", "RBBRecomp"
       VALUE "ProductVersion", RECOMP_VERSION_STR
       VALUE "OriginalFilename", "rbb.exe"
     END

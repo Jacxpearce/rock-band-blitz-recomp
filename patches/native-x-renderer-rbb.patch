@@ -1,3 +1,297 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4a83860..1393081 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -153,6 +153,7 @@ add_library(native_x_renderer STATIC
+     src/tools.cpp
+     src/draw.cpp
+     src/machine.cpp
++    src/platform.cpp
+ )
+ add_library(native_x_renderer::native_x_renderer ALIAS native_x_renderer)
+ 
+@@ -205,6 +206,9 @@ target_link_libraries(native_x_renderer PRIVATE
+     Diligent-Common
+     xxHash::xxhash
+ )
++# The SuperResolution interfaces (headers) for upscaler.cpp everywhere; its module only where DLSS is (Windows).
++target_include_directories(native_x_renderer PRIVATE
++    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Graphics/SuperResolution/interface")
+ if(TARGET Diligent-SuperResolution-static AND DILIGENT_DLSS_SUPPORTED)
+   target_link_libraries(native_x_renderer PRIVATE Diligent-SuperResolution-static)
+   target_compile_definitions(native_x_renderer PRIVATE NATIVE_X_RENDERER_DLSS=1)
+diff --git a/src/device.cpp b/src/device.cpp
+index 6fe6ccc..5d2c913 100644
+--- a/src/device.cpp
++++ b/src/device.cpp
+@@ -38,8 +38,33 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include <SDL3/SDL.h>
++#include <dlfcn.h>
+ #endif
+ 
++// The Vulkan loader, asked before DiligentCore's device exists: vulkan-1.dll on Windows, libvulkan.so.1 on Linux
++// (Rock Band Blitz's RBBRecomp Linux port).
++#define NXR_VULKAN_LOADER 1
++namespace {
++#ifdef _WIN32
++using LoaderHandle = HMODULE;
++LoaderHandle OpenVulkan() { return LoadLibraryW(L"vulkan-1.dll"); }
++LoaderHandle VulkanModule() { return GetModuleHandleW(L"vulkan-1.dll"); }
++void* LoaderProc(LoaderHandle loader, const char* name) {
++  return loader ? reinterpret_cast<void*>(GetProcAddress(loader, name)) : nullptr;
++}
++#else
++using LoaderHandle = void*;
++LoaderHandle OpenVulkan() {
++  static void* loader = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++  return loader;
++}
++LoaderHandle VulkanModule() { return OpenVulkan(); }
++void* LoaderProc(LoaderHandle loader, const char* name) { return loader ? dlsym(loader, name) : nullptr; }
++#endif
++}  // namespace
++
+ REXCVAR_DEFINE_STRING(native_x_renderer_present_mode, "", "NativeXRenderer",
+                       "How frames reach the screen (D106, D107): empty = MAILBOX (no tearing, no wait for the "
+                       "display), else IMMEDIATE (tearing); \"vsync\" = FIFO, each frame shown once, never torn; "
+@@ -102,13 +127,13 @@ namespace {
+ // `nvidia_only`; asked through the Vulkan loader before DiligentCore creates its device (an extension it does not have
+ // would fail the device). `reason` says why not.
+ bool PipelineLibrarySupported(bool nvidia_only, uint32_t chosen_vendor, uint32_t chosen_device, std::string& reason) {
+-#ifdef _WIN32
+-  HMODULE loader = LoadLibraryW(L"vulkan-1.dll");
++#if NXR_VULKAN_LOADER
++  LoaderHandle loader = OpenVulkan();
+   if (!loader) {
+     reason = "no Vulkan loader";
+     return false;
+   }
+-  auto get = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(loader, name)); };
++  auto get = [&](const char* name) { return LoaderProc(loader, name); };
+   auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(get("vkCreateInstance"));
+   auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(get("vkDestroyInstance"));
+   auto enumerate_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(get("vkEnumeratePhysicalDevices"));
+@@ -190,19 +215,19 @@ bool PipelineLibrarySupported(bool nvidia_only, uint32_t chosen_vendor, uint32_t
+ // SNORM render targets).
+ void LogMachine(VkPhysicalDevice physical) {
+   REXLOG_INFO("[native_x_renderer] machine (D181): {}", machine::Describe());
+-#ifdef _WIN32
+-  HMODULE loader = GetModuleHandleW(L"vulkan-1.dll");
++#if NXR_VULKAN_LOADER
++  LoaderHandle loader = VulkanModule();
+   if (!loader || !physical) return;
+   auto get_properties =
+-      reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(GetProcAddress(loader, "vkGetPhysicalDeviceProperties"));
++      reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(LoaderProc(loader, "vkGetPhysicalDeviceProperties"));
+   auto get_properties2 =
+-      reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(GetProcAddress(loader, "vkGetPhysicalDeviceProperties2"));
++      reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(LoaderProc(loader, "vkGetPhysicalDeviceProperties2"));
+   auto get_memory = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+-      GetProcAddress(loader, "vkGetPhysicalDeviceMemoryProperties"));
++      LoaderProc(loader, "vkGetPhysicalDeviceMemoryProperties"));
+   auto get_features =
+-      reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(GetProcAddress(loader, "vkGetPhysicalDeviceFeatures"));
++      reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(LoaderProc(loader, "vkGetPhysicalDeviceFeatures"));
+   auto get_format = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
+-      GetProcAddress(loader, "vkGetPhysicalDeviceFormatProperties"));
++      LoaderProc(loader, "vkGetPhysicalDeviceFormatProperties"));
+   if (!get_properties || !get_memory || !get_features || !get_format) return;
+   VkPhysicalDeviceProperties properties{};
+   get_properties(physical, &properties);
+@@ -383,11 +408,11 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
+                 dynamic_rendering_ ? "dynamic rendering"
+                 : REXCVAR_GET(native_x_renderer_dynamic_rendering) ? "render passes: the device has no dynamic rendering"
+                                                                    : "render passes (native_x_renderer_dynamic_rendering off)");
+-#ifdef _WIN32
++#if NXR_VULKAN_LOADER
+     // D134: the draws' viewports are kept within it (draw.cpp).
+-    HMODULE loader = GetModuleHandleW(L"vulkan-1.dll");
++    LoaderHandle loader = VulkanModule();
+     auto get_properties = loader ? reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+-                                       GetProcAddress(loader, "vkGetPhysicalDeviceProperties"))
++                                       LoaderProc(loader, "vkGetPhysicalDeviceProperties"))
+                                  : nullptr;
+     if (vk && get_properties) {
+       VkPhysicalDeviceProperties properties{};
+@@ -416,7 +441,21 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
+ #ifdef _WIN32
+   Win32NativeWindow window{static_cast<HWND>(native_window)};
+ #else
+-  NativeWindow window{};
++  // Linux: the SDK's window hands over its SDL_Window (RBBRecomp's SDK patch); its Wayland surface, else its X11 window.
++  LinuxNativeWindow window{};
++  {
++    SDL_PropertiesID props = SDL_GetWindowProperties(static_cast<SDL_Window*>(native_window));
++    void* wl_display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
++    void* wl_surface = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
++    if (wl_display && wl_surface) {
++      window.pDisplay = wl_display;
++      window.pWaylandSurface = wl_surface;
++    } else {
++      window.pDisplay = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
++      window.WindowId = Uint32(SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
++    }
++    REXLOG_INFO("[native_x_renderer] Linux window: {}", window.pWaylandSurface ? "Wayland" : "X11");
++  }
+ #endif
+   factory->CreateSwapChainVk(device_, context_, swap_chain_desc, window, &swap_chain_);
+   if (!swap_chain_) {
+@@ -432,11 +471,11 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
+ }
+ 
+ bool SampleRateShadingEnabled(IRenderDevice* device) {
+-#ifdef _WIN32
++#if NXR_VULKAN_LOADER
+   RefCntAutoPtr<IRenderDeviceVk> vk(device, IID_RenderDeviceVk);
+-  HMODULE loader = GetModuleHandleW(L"vulkan-1.dll");
++  LoaderHandle loader = VulkanModule();
+   auto get_features = loader ? reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+-                                   GetProcAddress(loader, "vkGetPhysicalDeviceFeatures"))
++                                   LoaderProc(loader, "vkGetPhysicalDeviceFeatures"))
+                              : nullptr;
+   if (!vk || !get_features) return false;
+   VkPhysicalDeviceFeatures features{};
+@@ -449,11 +488,11 @@ bool SampleRateShadingEnabled(IRenderDevice* device) {
+ }
+ 
+ std::string Device::DriverIdentity() const {
+-#ifdef _WIN32
++#if NXR_VULKAN_LOADER
+   RefCntAutoPtr<IRenderDeviceVk> vk(device_, IID_RenderDeviceVk);
+-  HMODULE loader = GetModuleHandleW(L"vulkan-1.dll");
++  LoaderHandle loader = VulkanModule();
+   auto get_properties = loader ? reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+-                                     GetProcAddress(loader, "vkGetPhysicalDeviceProperties"))
++                                     LoaderProc(loader, "vkGetPhysicalDeviceProperties"))
+                                : nullptr;
+   if (!vk || !get_properties) return {};
+   VkPhysicalDeviceProperties properties{};
+@@ -480,7 +519,10 @@ bool Device::SizeUnchanged() const {
+   const auto& desc = swap_chain_->GetDesc();
+   return width && height && desc.Width == width && desc.Height == height;
+ #else
+-  return true;
++  int width = 0, height = 0;
++  if (!SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(window_), &width, &height)) return false;
++  const auto& desc = swap_chain_->GetDesc();
++  return width > 0 && height > 0 && desc.Width == uint32_t(width) && desc.Height == uint32_t(height);
+ #endif
+ }
+ 
+@@ -491,7 +533,9 @@ bool Device::UpdateSize() {
+   if (!GetClientRect(static_cast<HWND>(window_), &rect)) return false;
+   uint32_t width = uint32_t(rect.right - rect.left), height = uint32_t(rect.bottom - rect.top);
+ #else
+-  uint32_t width = swap_chain_->GetDesc().Width, height = swap_chain_->GetDesc().Height;
++  int pixel_width = 0, pixel_height = 0;
++  if (!SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(window_), &pixel_width, &pixel_height)) return false;
++  uint32_t width = uint32_t(std::max(pixel_width, 0)), height = uint32_t(std::max(pixel_height, 0));
+ #endif
+   if (!width || !height) return false;
+   const auto& desc = swap_chain_->GetDesc();
+@@ -523,7 +567,14 @@ bool Device::WindowCoversDisplay() {
+   return top_left.x <= info.rcMonitor.left && top_left.y <= info.rcMonitor.top &&
+          bottom_right.x >= info.rcMonitor.right && bottom_right.y >= info.rcMonitor.bottom;
+ #else
+-  return true;
++  // Linux: full screen (the Steam Deck's Gaming Mode runs the game so), or a window as large as its display.
++  auto* window = static_cast<SDL_Window*>(window_);
++  if (!window) return true;
++  if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) return true;
++  const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
++  int width = 0, height = 0;
++  SDL_GetWindowSize(window, &width, &height);
++  return !mode || (width >= mode->w && height >= mode->h);
+ #endif
+ }
+ 
+diff --git a/src/guest_memory.cpp b/src/guest_memory.cpp
+index 93a897f..3530aef 100644
+--- a/src/guest_memory.cpp
++++ b/src/guest_memory.cpp
+@@ -11,13 +11,12 @@
+ #include <cmath>
+ #include <cstring>
+ 
+-#ifndef NOMINMAX
+-#define NOMINMAX
+-#endif
+-#include <windows.h>
++#include <string>
+ 
+ #include <xxhash.h>
+ 
++#include "platform.h"
++
+ REXCVAR_DEFINE_BOOL(native_x_renderer_unwatch_rewritten, true, "NativeXRenderer",
+                     "Guest memory pages the game rewrites every frame are compared by hash at each use instead of "
+                     "being watched for writes (D97)");
+@@ -52,7 +51,7 @@ constexpr uint32_t kCheckChunk = 8;
+ CheckWorkers::CheckWorkers(uint32_t count) {
+   for (uint32_t i = 0; i < count; ++i) {
+     threads_.emplace_back([this, i] {
+-      SetThreadDescription(GetCurrentThread(), (L"NativeXRenderer memory checks " + std::to_wstring(i)).c_str());
++      platform::SetThreadName("NXR checks " + std::to_string(i));
+       Work();
+     });
+   }
+@@ -117,7 +116,7 @@ GuestMemory::~GuestMemory() {
+   if (invalidation_watch_) UnregisterGlobalWatch(invalidation_watch_);
+   stop_mapping_ = true;
+   if (map_thread_.joinable()) map_thread_.join();
+-  if (copy_) VirtualFree(copy_, 0, MEM_RELEASE);
++  if (copy_) platform::ReleaseMemory(copy_, kBufferSize);
+ }
+ 
+ bool GuestMemory::Initialize() {
+@@ -142,7 +141,7 @@ bool GuestMemory::Initialize() {
+   invalidation_watch_ = RegisterGlobalWatch(CountInvalidation, this);
+   if (REXCVAR_GET(native_x_renderer_map_guest_memory)) MapAhead();
+   // D110: address space only; the blocks the unwatched pages fall in are committed as they are first copied.
+-  copy_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, kBufferSize, MEM_RESERVE, PAGE_NOACCESS));
++  copy_ = platform::ReserveMemory(kBufferSize);
+   if (!copy_) {
+     REXLOG_WARN("[native_x_renderer] could not reserve {} MB for the unwatched pages' copy: they are compared by hash",
+                 kBufferSize >> 20);
+@@ -167,17 +166,15 @@ void GuestMemory::MapAhead() {
+   // a 64 KB block that fails is read page by page. Below normal priority, about 130 ms for 512 MB.
+   const uint8_t* base = memory().TranslatePhysical<const uint8_t*>(0);
+   map_thread_ = std::thread([this, base] {
+-    SetThreadDescription(GetCurrentThread(), L"NativeXRenderer guest memory mapping");
+-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++    platform::SetThreadName("NXR mapping");
++    platform::LowerThreadPriority();
+     const auto start = std::chrono::steady_clock::now();
+     std::vector<uint8_t> block(0x10000);
+-    const HANDLE process = GetCurrentProcess();
+     uint32_t unreadable = 0;
+     for (uint32_t offset = 0; offset < kBufferSize && !stop_mapping_; offset += uint32_t(block.size())) {
+-      SIZE_T read = 0;
+-      if (ReadProcessMemory(process, base + offset, block.data(), block.size(), &read)) continue;
++      if (platform::ReadOwnMemory(base + offset, block.data(), block.size())) continue;
+       for (uint32_t page = 0; page < block.size(); page += 4096) {
+-        if (!ReadProcessMemory(process, base + offset + page, block.data(), 1, &read)) ++unreadable;
++        if (!platform::ReadOwnMemory(base + offset + page, block.data(), 1)) ++unreadable;
+       }
+     }
+     REXLOG_INFO("[native_x_renderer] guest memory mapped ahead in {:.0f} ms ({} pages without access) (D108)",
+@@ -327,10 +324,10 @@ bool GuestMemory::UnwatchedUnchanged(uint32_t page) const {
+ bool GuestMemory::CommitCopy(uint32_t page) {
+   const uint32_t block = (page << page_size_log2()) / kCopyCommitSize;
+   if (copy_committed_[block]) return true;
+-  if (!VirtualAlloc(copy_ + size_t(block) * kCopyCommitSize, kCopyCommitSize, MEM_COMMIT, PAGE_READWRITE)) {
++  if (!platform::CommitMemory(copy_ + size_t(block) * kCopyCommitSize, kCopyCommitSize)) {
+     REXLOG_WARN("[native_x_renderer] could not commit memory for the unwatched pages' copy: they are compared by hash "
+                 "from now on");
+-    VirtualFree(copy_, 0, MEM_RELEASE);
++    platform::ReleaseMemory(copy_, kBufferSize);
+     copy_ = nullptr;
+     copy_committed_bytes_ = 0;
+     compare_unwatched_ = false;
 diff --git a/src/guest_textures.cpp b/src/guest_textures.cpp
 index c96da05..43c33e6 100644
 --- a/src/guest_textures.cpp
@@ -36,3 +330,189 @@ index c96da05..43c33e6 100644
    };
  #undef XN_LOAD_SHADER
    for (const Code& code : codes) {
+diff --git a/src/platform.cpp b/src/platform.cpp
+new file mode 100644
+index 0000000..c35915b
+--- /dev/null
++++ b/src/platform.cpp
+@@ -0,0 +1,81 @@
++// NativeXRenderer - see platform.h.
++
++#include "platform.h"
++
++#ifdef _WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <pthread.h>
++#include <sys/mman.h>
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <sys/uio.h>
++#include <unistd.h>
++#endif
++
++namespace native_x_renderer::platform {
++
++void SetThreadName(const std::string& name) {
++#ifdef _WIN32
++  std::wstring wide(name.begin(), name.end());
++  SetThreadDescription(GetCurrentThread(), wide.c_str());
++#else
++  // Linux keeps 15 characters.
++  pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
++#endif
++}
++
++void LowerThreadPriority() {
++#ifdef _WIN32
++  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++#else
++  setpriority(PRIO_PROCESS, pid_t(syscall(SYS_gettid)), 5);
++#endif
++}
++
++uint8_t* ReserveMemory(size_t size) {
++#ifdef _WIN32
++  return static_cast<uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS));
++#else
++  void* address = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++  return address == MAP_FAILED ? nullptr : static_cast<uint8_t*>(address);
++#endif
++}
++
++bool CommitMemory(uint8_t* address, size_t size) {
++#ifdef _WIN32
++  return VirtualAlloc(address, size, MEM_COMMIT, PAGE_READWRITE) != nullptr;
++#else
++  return mprotect(address, size, PROT_READ | PROT_WRITE) == 0;
++#endif
++}
++
++void ReleaseMemory(uint8_t* address, size_t size) {
++  if (!address) return;
++#ifdef _WIN32
++  (void)size;
++  VirtualFree(address, 0, MEM_RELEASE);
++#else
++  munmap(address, size);
++#endif
++}
++
++bool ReadOwnMemory(const void* source, void* destination, size_t size) {
++#ifdef _WIN32
++  SIZE_T read = 0;
++  return ReadProcessMemory(GetCurrentProcess(), source, destination, size, &read) && read == size;
++#else
++  // process_vm_readv fails with EFAULT on a page without access instead of raising a fault.
++  iovec local{destination, size};
++  iovec remote{const_cast<void*>(source), size};
++  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == ssize_t(size);
++#endif
++}
++
++}  // namespace native_x_renderer::platform
+diff --git a/src/platform.h b/src/platform.h
+new file mode 100644
+index 0000000..b75e936
+--- /dev/null
++++ b/src/platform.h
+@@ -0,0 +1,23 @@
++// NativeXRenderer - the few operating system calls the renderer makes, on Windows and on Linux (Rock Band Blitz's
++// RBBRecomp Linux port: the Steam Deck).
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++
++namespace native_x_renderer::platform {
++
++// The calling thread's name, as debuggers and profilers show it.
++void SetThreadName(const std::string& name);
++// The calling thread below normal priority.
++void LowerThreadPriority();
++// Address space only (no access), then committed read-write in parts, then released whole.
++uint8_t* ReserveMemory(size_t size);
++bool CommitMemory(uint8_t* address, size_t size);
++void ReleaseMemory(uint8_t* address, size_t size);
++// Reads this process's own memory without faulting: false where a page cannot be read.
++bool ReadOwnMemory(const void* source, void* destination, size_t size);
++
++}  // namespace native_x_renderer::platform
+diff --git a/src/state.cpp b/src/state.cpp
+index 03e495b..bbec1f6 100644
+--- a/src/state.cpp
++++ b/src/state.cpp
+@@ -69,6 +69,23 @@ const uint8_t* PacketData(const uint8_t* base, uint32_t address) {
+   return GuestPointer(base, address);
+ }
+ 
++// A packet's data range inside guest memory: in the 0xA0000000 view of physical memory, within its 512 MB (a garbled
++// packet, or one scanned from stale memory, pointed past it, and the read faulted past the end of physical memory:
++// Rock Band Blitz, its pause menu with a mod's scripts). Such a range is skipped, logged once.
++bool PacketRangeOk(uint32_t address, uint64_t bytes) {
++  bool ok = address >= 0xA0000000u && address < 0xC0000000u
++                ? uint64_t(address & 0x1FFFFFFFu) + bytes <= 0x20000000u
++                : uint64_t(address) + bytes <= 0x100000000ull;
++  if (!ok) {
++    static std::atomic<bool> logged{false};
++    if (!logged.exchange(true)) {
++      REXLOG_WARN("[native_x_renderer] a packet's data at 0x{:08X} ({} bytes) runs past guest memory: skipped",
++                  address, bytes);
++    }
++  }
++  return ok;
++}
++
+ uint32_t PacketData32(const uint8_t* base, uint32_t address) {
+   uint32_t value;
+   std::memcpy(&value, PacketData(base, address), sizeof(value));
+@@ -176,6 +193,7 @@ void ScanPackets(const uint8_t* base, uint32_t begin, uint32_t end, PacketScan&
+               uint32_t ot = Load32(base, p + 4);
+               uint32_t size = Load32(base, p + 8) & 0xFFF;
+               uint32_t reg = ConstantBase((ot >> 16) & 0xFF) + (ot & 0x7FF);
++              if (!PacketRangeOk(address, 4ull * size)) break;
+               for (uint32_t i = 0; i < size; ++i) out.loads.emplace_back(reg + i, PacketData32(base, address + 4 * i));
+               break;
+             }
+@@ -187,6 +205,7 @@ void ScanPackets(const uint8_t* base, uint32_t begin, uint32_t end, PacketScan&
+               uint32_t address = immediate ? p + 8 : PhysicalToVirtual(type & ~3u);
+               uint32_t dwords = start_size & 0xFFFF;
+               if (immediate && dwords > count - 2) dwords = count - 2;
++              if (!PacketRangeOk(address, 4ull * dwords)) break;
+               const auto* ucode = reinterpret_cast<const uint32_t*>(PacketData(base, address));
+               if (copy_microcode) {
+                 out.shader_loads.push_back(
+@@ -203,7 +222,7 @@ void ScanPackets(const uint8_t* base, uint32_t begin, uint32_t end, PacketScan&
+               uint32_t length = Load32(base, p + 4) & 0xFFFFF;
+               ++out.indirect;
+               out.indirect_ranges.emplace_back(physical_target, physical_target + 4 * length);
+-              if (depth == 0) {
++              if (depth == 0 && PacketRangeOk(target, 4ull * length)) {
+                 ScanPackets(base, target, target + 4 * length, out, depth + 1, skip_constants, copy_microcode);
+               }
+               break;
+diff --git a/src/upscaler.cpp b/src/upscaler.cpp
+index c1ae3b0..980e8bc 100644
+--- a/src/upscaler.cpp
++++ b/src/upscaler.cpp
+@@ -17,9 +17,11 @@
+ #include "glsl.h"
+ #include "motion.h"
+ 
+-#if NATIVE_X_RENDERER_DLSS
++// The interfaces always (the members' smart pointers need them complete); the module itself only with DLSS (not on
++// Linux: RBBRecomp's port).
+ #include "SuperResolution.h"
+ #include "SuperResolutionFactory.h"
++#if NATIVE_X_RENDERER_DLSS
+ #endif
+ 
+ namespace native_x_renderer {

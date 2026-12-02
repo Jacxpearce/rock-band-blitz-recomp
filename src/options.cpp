@@ -21,9 +21,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <SDL3/SDL_init.h>
+#include <SDL3/SDL_video.h>
+#include <dlfcn.h>
+#endif
 
 #include "profile_store.h"
-#endif
 
 #include "project.h"
 
@@ -80,6 +84,29 @@ double DisplayRefresh(int32_t monitor) {
   }
   return 0.0;
 }
+#else
+// The refresh rate of the display the game opens on (the monitor cvar: 1 = the primary, then the others in SDL's
+// order), as SDL reads it (X11, Wayland, gamescope on the Steam Deck: 60 or 90 Hz); 0 when unknown.
+double DisplayRefresh(int32_t monitor) {
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0.0;
+  double rate = 0.0;
+  int count = 0;
+  SDL_DisplayID* displays = SDL_GetDisplays(&count);
+  if (displays && count > 0) {
+    std::vector<SDL_DisplayID> ordered(displays, displays + count);
+    const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+    std::stable_partition(ordered.begin(), ordered.end(), [primary](SDL_DisplayID id) { return id == primary; });
+    size_t index = monitor >= 1 && size_t(monitor) <= ordered.size() ? size_t(monitor) - 1 : 0;
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(ordered[index])) {
+      rate = mode->refresh_rate_numerator && mode->refresh_rate_denominator
+                 ? double(mode->refresh_rate_numerator) / double(mode->refresh_rate_denominator)
+                 : double(mode->refresh_rate);
+    }
+  }
+  SDL_free(displays);
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  return rate;
+}
 #endif
 
 }  // namespace
@@ -92,7 +119,9 @@ void LoadLauncherOptions(const std::filesystem::path& options_path, const std::f
     REXLOG_WARN("[options] Could not load {} ({})", gpu_plugin_path.string(), GetLastError());
   }
 #else
-  (void)gpu_plugin_path;
+  if (!dlopen(gpu_plugin_path.c_str(), RTLD_NOW | RTLD_GLOBAL)) {
+    REXLOG_WARN("[options] Could not load {} ({})", gpu_plugin_path.string(), dlerror());
+  }
 #endif
   std::error_code ec;
   if (std::filesystem::exists(options_path, ec)) {
@@ -108,12 +137,10 @@ void LoadLauncherOptions(const std::filesystem::path& options_path, const std::f
   const int32_t frame_rate = REXCVAR_GET(rbb_frame_rate);
   if (frame_rate > 60) {
     double rate = frame_rate;
-#ifdef _WIN32
     if (!rex::cvar::Query<bool>("vblank_follows_display")) {
       const double display = DisplayRefresh(rex::cvar::Query<int32_t>("monitor"));
       if (display > 0.0 && std::abs(display - frame_rate) <= frame_rate * 0.02) rate = display * (1.0 - 0.0025);
     }
-#endif
     rex::cvar::SetFlagByName("video_mode_refresh_rate", std::to_string(rate));
     REXLOG_INFO("[options] rbb_frame_rate {}: the emulated vertical blank at {:.2f} Hz", frame_rate, rate);
 
@@ -122,10 +149,7 @@ void LoadLauncherOptions(const std::filesystem::path& options_path, const std::f
     // behind it. MAILBOX instead: still never torn, but the newest frame is shown at each refresh and the game is
     // never made to wait, so it runs at the rate chosen.
     if (rex::cvar::Query<std::string>("native_x_renderer_present_mode") == "vsync") {
-      double display = 0.0;
-#ifdef _WIN32
-      display = DisplayRefresh(rex::cvar::Query<int32_t>("monitor"));
-#endif
+      const double display = DisplayRefresh(rex::cvar::Query<int32_t>("monitor"));
       if (display > 0.0 && frame_rate > display * 1.02) {
         rex::cvar::SetFlagByName("native_x_renderer_present_mode", "mailbox");
         REXLOG_INFO("[options] V-Sync: the display refreshes at {:.2f} Hz, below rbb_frame_rate {}: frames shown "
@@ -200,7 +224,6 @@ void ConfigureUserData(std::filesystem::path& user_data_root, std::filesystem::p
 }
 
 void ConfigureProfile(const std::filesystem::path& user_data_root) {
-#ifdef _WIN32
   if (!rex::cvar::Query<std::string>("profile_root").empty()) return;  // chosen on the command line
   if (std::optional<launcher::profiles::GameProfile> profile = launcher::profiles::ForGame(user_data_root)) {
     std::u8string folder = profile->folder.u8string();
@@ -209,9 +232,6 @@ void ConfigureProfile(const std::filesystem::path& user_data_root) {
       rex::cvar::SetFlagByName("profile_name", profile->name);
     }
   }
-#else
-  (void)user_data_root;
-#endif
 }
 
 }  // namespace rbb

@@ -1,0 +1,49 @@
+#!/bin/sh
+# Rock Band Blitz's AppImage: the launcher, the game (rbb) and their libraries in one file.
+#
+# The AppImage's files are a read-only mount, and the launcher and the game keep their settings, saves, logs, mods
+# and installed game files next to the program (as on Windows). So this links the program's files into a writable
+# home folder and names it in RECOMP_APP_HOME, which both use as their folder:
+#   <the AppImage>.home/ when that folder exists (AppImage's portable mode: make it to keep everything beside the file),
+#   else ~/.local/share/rock-band-blitz/.
+#
+#   RBBRecomp-<version>-x86_64.AppImage            the launcher
+#   RBBRecomp-<version>-x86_64.AppImage --game         the game itself, without the launcher (with any game arguments after it)
+
+HERE="$(dirname "$(readlink -f "$0")")"
+PROGRAM="$HERE/usr/lib/rock-band-blitz"
+
+if [ -n "$APPIMAGE" ] && [ -d "$APPIMAGE.home" ]; then
+  HOME_DIR="$APPIMAGE.home"
+else
+  HOME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rock-band-blitz"
+fi
+mkdir -p "$HOME_DIR" || exit 1
+
+# The links of the last start (into a mount that is gone now) go; the program's files are linked again. A file of the
+# player's own by one of those names (none should be) is kept.
+LIST="$HOME_DIR/.appimage-files"
+if [ -f "$LIST" ]; then
+  while IFS= read -r name; do
+    [ -n "$name" ] && [ -L "$HOME_DIR/$name" ] && rm -f "$HOME_DIR/$name"
+  done < "$LIST"
+fi
+: > "$LIST"
+for file in "$PROGRAM"/* "$PROGRAM"/.[!.]*; do
+  [ -e "$file" ] || continue
+  name="$(basename "$file")"
+  if [ -e "$HOME_DIR/$name" ] && [ ! -L "$HOME_DIR/$name" ]; then
+    continue
+  fi
+  ln -sfn "$file" "$HOME_DIR/$name"
+  printf '%s\n' "$name" >> "$LIST"
+done
+
+export RECOMP_APP_HOME="$HOME_DIR"
+cd "$HOME_DIR" || exit 1
+
+if [ "$1" = "--game" ]; then
+  shift
+  exec "$HOME_DIR/rbb" "$@"
+fi
+exec "$HOME_DIR/Rock Band Blitz Launcher" "$@"

@@ -27,6 +27,16 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#else
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <filesystem>
 #endif
 
 namespace {
@@ -49,6 +59,17 @@ std::vector<MapSymbol> LoadMap(uint64_t image_base) {
   std::ifstream in(map);
   std::string line;
   while (std::getline(in, line)) {
+    // The link.exe format lld-link writes: "0001:00000000  name  0000000140001000 f  object".
+    {
+      std::istringstream fields(line);
+      std::string section, name, address;
+      if (fields >> section >> name >> address && section.find(':') != std::string::npos && address.size() == 16) {
+        char* end = nullptr;
+        const uint64_t va = std::strtoull(address.c_str(), &end, 16);
+        if (end && *end == 0 && va >= image_base) symbols.push_back({va - image_base, name});
+        continue;
+      }
+    }
     std::istringstream fields(line);
     std::string address, size, align, out_section;
     if (!(fields >> address >> size >> align)) continue;
@@ -147,6 +168,101 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
+#else
+
+// Linux: SIGSEGV, SIGILL, SIGBUS, SIGFPE and SIGABRT that nothing handled (the SDK's own handler takes guest memory's
+// faults first and passes the rest on, the rexglue-sdk patch): the signal, the faulting address, the call stack as
+// module+offset and the nearest function of rbb.map (written next to rbb by the linker), then the system's default
+// action (a core dump where the system keeps them).
+
+struct MapSymbol {
+  uint64_t offset;
+  std::string name;
+};
+
+// rbb.map (ld.lld -Map: "VMA LMA Size Align Out In Symbol"; a position-independent executable's addresses start at 0).
+std::vector<MapSymbol> LoadMap(const std::filesystem::path& map) {
+  std::vector<MapSymbol> symbols;
+  std::ifstream in(map);
+  std::string line;
+  while (std::getline(in, line)) {
+    std::istringstream fields(line);
+    std::string vma, lma, size, align;
+    if (!(fields >> vma >> lma >> size >> align)) continue;
+    char* end = nullptr;
+    const uint64_t address = std::strtoull(vma.c_str(), &end, 16);
+    if (!end || *end != 0) continue;
+    // The rest: a section (".text"), an input ("obj.o:(.text.sub_82000000)") or a symbol, demangled ("sub_82000000(
+    // PPCContext&, unsigned char*)": its name up to the parenthesis).
+    std::string rest;
+    std::getline(fields >> std::ws, rest);
+    if (rest.empty() || rest[0] == '.' || rest[0] == '<' || rest.find(":(") != std::string::npos) continue;
+    symbols.push_back({address, rest.substr(0, rest.find('('))});
+  }
+  std::sort(symbols.begin(), symbols.end(), [](const MapSymbol& a, const MapSymbol& b) { return a.offset < b.offset; });
+  return symbols;
+}
+
+std::vector<MapSymbol> g_symbols;
+std::filesystem::path g_executable;
+char g_alternate_stack[64 * 1024];
+
+std::string Describe(uint64_t address) {
+  char text[512];
+  Dl_info info = {};
+  if (!dladdr(reinterpret_cast<void*>(address), &info) || !info.dli_fbase) {
+    std::snprintf(text, sizeof(text), "0x%llx", static_cast<unsigned long long>(address));
+    return text;
+  }
+  const char* path = info.dli_fname ? info.dli_fname : "?";
+  const char* name = std::strrchr(path, '/') ? std::strrchr(path, '/') + 1 : path;
+  const uint64_t offset = address - reinterpret_cast<uint64_t>(info.dli_fbase);
+  std::string symbol;
+  if (info.dli_fname && std::filesystem::path(info.dli_fname).filename() == g_executable.filename() &&
+      !g_symbols.empty()) {
+    auto it = std::upper_bound(g_symbols.begin(), g_symbols.end(), offset,
+                               [](uint64_t value, const MapSymbol& s) { return value < s.offset; });
+    if (it != g_symbols.begin()) {
+      --it;
+      char at[32];
+      std::snprintf(at, sizeof(at), "+0x%llx", static_cast<unsigned long long>(offset - it->offset));
+      symbol = " (" + it->name + at + ")";
+    }
+  } else if (info.dli_sname && info.dli_saddr) {
+    char at[32];
+    std::snprintf(at, sizeof(at), "+0x%llx",
+                  static_cast<unsigned long long>(address - reinterpret_cast<uint64_t>(info.dli_saddr)));
+    symbol = std::string(" (") + info.dli_sname + at + ")";
+  }
+  std::snprintf(text, sizeof(text), "%s+0x%llx%s", name, static_cast<unsigned long long>(offset), symbol.c_str());
+  return text;
+}
+
+void OnSignal(int number, siginfo_t* info, void* context) {
+  static std::atomic<bool> entered{false};
+  if (!entered.exchange(true)) {
+    uint64_t pc = 0;
+#if defined(__x86_64__)
+    pc = uint64_t(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__aarch64__)
+    pc = uint64_t(static_cast<ucontext_t*>(context)->uc_mcontext.pc);
+#endif
+    REXLOG_ERROR("[crash] signal {} ({}) at {}, address 0x{:x}, thread {}{}", number, strsignal(number), Describe(pc),
+                 reinterpret_cast<uint64_t>(info ? info->si_addr : nullptr), long(syscall(SYS_gettid)),
+                 g_symbols.empty() ? " (no rbb.map next to rbb: offsets only)" : "");
+    void* frames[40];
+    const int count = backtrace(frames, 40);
+    // The first frames are this handler's and the signal's trampoline.
+    for (int i = 0; i < count; ++i) {
+      REXLOG_ERROR("[crash]   #{} {}", i, Describe(reinterpret_cast<uint64_t>(frames[i])));
+    }
+    rex::FlushLogging();
+  }
+  // The system's own action, when the instruction runs again (or now, for a signal raised on purpose).
+  signal(number, SIG_DFL);
+  if (info && info->si_code <= 0) raise(number);
+}
+
 #endif
 
 }  // namespace
@@ -160,6 +276,19 @@ void InstallCrashHandler(const std::filesystem::path& user_data_root) {
   REXLOG_INFO("[crash] crash reports on: the log, and minidumps in {}", g_crash_folder.string());
 #else
   (void)user_data_root;
+  std::error_code ec;
+  g_executable = std::filesystem::read_symlink("/proc/self/exe", ec);
+  g_symbols = LoadMap(g_executable.parent_path() / "rbb.map");
+  stack_t stack = {};
+  stack.ss_sp = g_alternate_stack;
+  stack.ss_size = sizeof(g_alternate_stack);
+  sigaltstack(&stack, nullptr);  // the main thread's: a stack overflow there is reported too
+  struct sigaction action = {};
+  action.sa_sigaction = OnSignal;
+  action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  sigemptyset(&action.sa_mask);
+  for (int number : {SIGSEGV, SIGILL, SIGBUS, SIGFPE, SIGABRT}) sigaction(number, &action, nullptr);
+  REXLOG_INFO("[crash] crash reports on: the log ({} symbols from rbb.map)", g_symbols.size());
 #endif
 }
 

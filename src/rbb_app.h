@@ -98,6 +98,7 @@ class RbbApp : public rex::ReXApp {
     if (!rex::ReXApp::SetupEnvironment()) return false;
     REXLOG_INFO("[rbb] game data: {}", game_data_root().string());
     REXLOG_INFO("[rbb] user data: {}", user_data_root().string());
+    rbb::RepairInstalledNames(game_data_root());
     // A crash's place and call stack in the log (src/crash_handler.cpp).
     rbb::InstallCrashHandler(user_data_root());
     // Rock Band Blitz Launcher's options (rbb_options.toml), after rbb.toml, before the window and the GPU.

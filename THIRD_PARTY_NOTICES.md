@@ -16,3 +16,11 @@
 (Source Sans 3, Oswald) are under the SIL Open Font License (`recomp_launcher/fonts/OFL-*.txt`). This project's
 `launcher/game.h`, `src/options.cpp` and `src/widescreen.cpp` follow RB2Recomp's (MIT, Gustavo Garcia). The launcher art
 (`launcher/art/background.svg`) is original to this project.
+
+## Onyx (the launcher's Convert tab)
+
+Onyx by Michael Tolly (https://github.com/mtolly/onyx), release 20261111, is included as a separate program in
+`onyx/` (its Windows command-line build; on Linux, its AppImage's contents inside the AppImage). The launcher's
+Convert tab runs it to make Clone Hero songs into Rock Band 3 packages. Onyx is free software under the GNU General
+Public License v3 (its LICENSE.txt, also in `licenses/Onyx-LICENSE.txt`); its source code for this release is at
+https://github.com/mtolly/onyx/tree/20261111. It is not part of this project's code, which only starts it.
