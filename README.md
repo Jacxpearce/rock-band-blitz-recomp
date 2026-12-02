@@ -15,10 +15,10 @@
 
 > [!IMPORTANT]
 > **The game is not included.** You need your own Xbox Live Arcade package of Rock Band Blitz for the Xbox 360.
-> This repository contains no game code, game files or keys. The game's code is recompiled on your machine, at build
+> This repository contains no game code, game files. The game's code is recompiled on your machine, at build
 > time, from your own `default.xex`.
 
-This project is not affiliated with or endorsed by Harmonix or the owners of Rock Band Blitz.
+This project is not affiliated with or endorsed by Harmonix, the owners of Rock Band Blitz.
 
 ---
 
@@ -26,13 +26,11 @@ This project is not affiliated with or endorsed by Harmonix or the owners of Roc
 
 1. Download the latest release:
    - **Windows:** `RBBRecomp-<version>.zip`. Extract it anywhere.
-   - **Linux / Steam Deck:** `RBBRecomp-<version>-x86_64.AppImage`. Make it executable.
+   - **Linux / Steam Deck:** `RBBRecomp-<version>-x86_64.AppImage`.
 2. Open the launcher: `Rock Band Blitz Launcher.exe` on Windows, the AppImage on Linux.
 3. On the first run, choose your Rock Band Blitz Xbox Live Arcade package. The launcher checks it's the right game
    and installs it for you.
 4. Press **Play**.
-
-Encrypted song audio needs your own `mogg_keys.txt` next to the game. None is included.
 
 On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game.
 
@@ -45,20 +43,20 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game.
 
 ## ✨ Features
 
-- **Native Vulkan rendering** with NativeXRenderer, at internal resolutions up to 2160 lines
-- **Upscaling** with FSR 1 or NIS; on Windows, also DLSS and FSR 3 with frame generation
-- **Higher frame rates:** 75, 120, 144, 160, 165 or 240 FPS (experimental), with V-Sync that follows your choice
-- **Ultrawide support:** the cameras widen to fit your screen (Hor+), so nothing is stretched
+- **Native Vulkan rendering** with NativeXRenderer, at internal resolutions up to 4k
+- **Upscaling** with FSR 1 or NIS; only on Windows
+- **Frame-generation** with DLSS and FSR 3
+- **Higher frame rates:** 75, 120, 144, 160, 165 or 240 FPS (experimental), with V-Sync
+- **Proper Ultrawide support:**
 - **A launcher** for settings, controls, profiles, achievements, DLC and mods
 - **Install from your own package:** the launcher installs the game from your Xbox Live Arcade package
-- **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored as saved games (in
+- **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs from onxy stored as saved games (in
   `00000001` folders) work too.
 - **Clone Hero conversion:** turn Clone Hero song folders and `.sng` files into Rock Band 3 song packages, right in the
   launcher
-- **Mod packs:** add Blitz Ultimate's Xbox build, or any pack of replacement files, straight from a zip
+- **Mod packs:** add [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate)
 - **No "dirty disk" error:** a custom song that can't be read is skipped instead of stopping the game
 - **Quit prompt:** press B on the main menu to quit
-- **Crash reports:** if the game crashes, the log records where
 - **Steam Deck ready:** the Linux build is a single AppImage that runs on SteamOS as it is
 
 ## 🧭 The launcher
@@ -69,7 +67,7 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game.
 | **DLC** | 📦 | Picks your DLC folder and turns packages on or off |
 | **Convert** | 🔄 | Converts Clone Hero songs into `rb3con` packages, saved in `RB3-Blitz Conversions` in your DLC folder |
 | **Achievements** | 🏆 | Your achievements and progress |
-| **Mods** | 🧩 | Mod packs, Blitz Ultimate and the game's mod switches |
+| **Mods** | 🧩 | Mod packs, Rock Band Blitz Ultimate |
 | **Controls** | 🎛️ | Controller and keyboard bindings |
 | **Settings** | ⚙️ | Display, resolution, frame rate, upscaling and more |
 
@@ -87,7 +85,6 @@ say what you were doing when it happened.
 
 - **Linux:** DLSS, FSR 3 frame generation and Xbox One instrument support through GameInput are Windows-only.
 - **Linux:** the launcher hides a few seconds after you press Play, rather than the moment the game window appears.
-- Frame rates above 60 are experimental.
 
 ## 🛠️ Building from source
 
@@ -135,4 +132,4 @@ The full list of third-party licenses is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY
 ## 📜 License
 
 This project's own code is under the [MIT License](LICENSE). Third-party components keep their own licenses. Rock Band
-Blitz and its content belong to their owners.
+Blitz and its content belong to Harmonix.
