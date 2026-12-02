@@ -46,7 +46,7 @@ On Steam Deck, add the AppImage to Steam as a Non-Steam Game. To bypass the laun
 - **Native Vulkan rendering** with NativeXRenderer, at internal resolutions up to 4k
 - **Upscaling** with FSR 1 or NIS; only on Windows
 - **Frame-generation** with DLSS and FSR 3
-- **Higher frame rates:** 75, 120, 144, 160, 165 or 240 FPS (experimental), with V-Sync
+- **Higher frame rates:** 75, 90, 120, 144, 160, 165 or 240 FPS (experimental), with V-Sync
 - **Proper Ultrawide support:**
 - **A launcher** for settings, controls, profiles, achievements, DLC and mods
 - **Install from your own package:** the launcher installs the game from your Xbox Live Arcade package
