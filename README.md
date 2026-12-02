@@ -32,7 +32,7 @@ This project is not affiliated with or endorsed by Harmonix, the owners of Rock 
    and installs it for you.
 4. Press **Play**.
 
-On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game. To bypass the launcher and boot straight into the game, right-click the game in your library and choose Properties, Under General, in Launch Options, type --game
+On Steam Deck, add the AppImage to Steam as a Non-Steam Game. To bypass the launcher and boot straight into the game after setup, right-click the game in your library and choose Properties, Under General, in Launch Options, type --game
 
 ## 💻 Requirements
 
