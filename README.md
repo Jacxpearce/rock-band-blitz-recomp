@@ -1,83 +1,138 @@
-# RBBRecomp
+<p align="center">
+  <img src="res/icon.svg" alt="Rock Band Blitz Recomp icon" width="128">
+</p>
 
-Rock Band Blitz (Xbox 360) running natively on Windows: a static recompilation made with the
-[ReXGlue SDK](https://github.com/ElGuslml/rexglue-sdk) (its `recomp` branch), drawn on Vulkan by
-[NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer), with a launcher made from
-[RecompLauncher](https://github.com/ElGuslml/RecompLauncher).
+<h1 align="center">Rock Band Blitz Recomp</h1>
 
-**The game is not included.** You need your own copy of Rock Band Blitz for Xbox 360 (its Xbox Live Arcade package).
-This repository holds no game code, data or keys: the recompiled code is generated at build time from your own
-`default.xex`.
+<p align="center">
+  <a href="https://github.com/Jacxpearce/rock-band-blitz-recomp/releases/latest"><img src="https://img.shields.io/github/v/release/Jacxpearce/rock-band-blitz-recomp?label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-blue" alt="Platforms">
+  <img src="https://img.shields.io/badge/graphics-Vulkan-red" alt="Vulkan">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+</p>
 
-## Features
+<p align="center"><b>🥁 Rock Band Blitz, rebuilt as a native PC game for Windows, Linux and the Steam Deck.</b></p>
 
-- Native Vulkan rendering (NativeXRenderer): internal resolution up to 2160 lines, FSR 1 / NIS upscaling
-- Frame rates above 60 (75, 120, 144, 160, 165, 240; experimental), V-Sync that follows the frame rate you choose
-- Ultrawide: the game's cameras widened to your screen (Hor+)
-- A launcher for settings, controls, DLC (your DLC folder, read in place) and mods
-- Installing the game from your own Xbox Live Arcade package (the launcher's first run)
-- Mods: add Blitz Ultimate's Xbox build (or any pack of files) from the launcher's Mods > Packs
-- No "dirty disk" error with custom songs; "Quit the game?" with B on the main menu
+> [!IMPORTANT]
+> **The game is not included.** You need your own Xbox Live Arcade package of Rock Band Blitz for the Xbox 360.
+> This repository contains no game code, game files or keys. The game's code is recompiled on your machine, at build
+> time, from your own `default.xex`.
 
-## Playing (the release)
+This project is not affiliated with or endorsed by Harmonix or the owners of Rock Band Blitz.
 
-1. Download the release zip and extract it anywhere.
-2. Open `Rock Band Blitz Launcher.exe` and choose your Rock Band Blitz Xbox Live Arcade package: the launcher checks it
-   and installs the game next to it, in `assets\`.
-3. Optional: your own `mogg_keys.txt` next to `rbb.exe` for encrypted song audio (see the README in the release).
-4. Press Play.
+---
 
-Requirements: Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card, a CPU with SSE4.2.
+## 🎮 Getting started
 
-## Building
+1. Download the latest release:
+   - **Windows:** `RBBRecomp-<version>.zip`. Extract it anywhere.
+   - **Linux / Steam Deck:** `RBBRecomp-<version>-x86_64.AppImage`. Make it executable.
+2. Open the launcher: `Rock Band Blitz Launcher.exe` on Windows, the AppImage on Linux.
+3. On the first run, choose your Rock Band Blitz Xbox Live Arcade package. The launcher checks it's the right game
+   and installs it for you.
+4. Press **Play**.
 
-Needs Visual Studio 2022 Build Tools (C++, with ATL), LLVM/Clang, CMake 3.25+, Git, and your own copy of the game:
-its files (with `default.xex`) in the folder this repository is cloned into, e.g.
+Encrypted song audio needs your own `mogg_keys.txt` next to the game. None is included.
+
+On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game.
+
+## 💻 Requirements
+
+- **Windows:** Windows 10 or 11 (64-bit)
+- **Linux:** a 64-bit distribution at least as recent as SteamOS 3 (glibc 2.39 or newer)
+- A graphics card with Vulkan 1.3
+- A CPU with SSE4.2
+
+## ✨ Features
+
+- **Native Vulkan rendering** with NativeXRenderer, at internal resolutions up to 2160 lines
+- **Upscaling** with FSR 1 or NIS; on Windows, also DLSS and FSR 3 with frame generation
+- **Higher frame rates:** 75, 120, 144, 160, 165 or 240 FPS (experimental), with V-Sync that follows your choice
+- **Ultrawide support:** the cameras widen to fit your screen (Hor+), so nothing is stretched
+- **A launcher** for settings, controls, profiles, achievements, DLC and mods
+- **Install from your own package:** the launcher installs the game from your Xbox Live Arcade package
+- **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored as saved games (in
+  `00000001` folders) work too.
+- **Clone Hero conversion:** turn Clone Hero song folders and `.sng` files into Rock Band 3 song packages, right in the
+  launcher
+- **Mod packs:** add Blitz Ultimate's Xbox build, or any pack of replacement files, straight from a zip
+- **No "dirty disk" error:** a custom song that can't be read is skipped instead of stopping the game
+- **Quit prompt:** press B on the main menu to quit
+- **Crash reports:** if the game crashes, the log records where
+- **Steam Deck ready:** the Linux build is a single AppImage that runs on SteamOS as it is
+
+## 🧭 The launcher
+
+| Tab | | What it does |
+|---|---|---|
+| **Play** | ▶️ | Starts the game with your profile |
+| **DLC** | 📦 | Picks your DLC folder and turns packages on or off |
+| **Convert** | 🔄 | Converts Clone Hero songs into `rb3con` packages, saved in `RB3-Blitz Conversions` in your DLC folder |
+| **Achievements** | 🏆 | Your achievements and progress |
+| **Mods** | 🧩 | Mod packs, Blitz Ultimate and the game's mod switches |
+| **Controls** | 🎛️ | Controller and keyboard bindings |
+| **Settings** | ⚙️ | Display, resolution, frame rate, upscaling and more |
+
+## 🐞 Reporting a problem
+
+Open an [issue](https://github.com/Jacxpearce/rock-band-blitz-recomp/issues) and attach your logs:
+
+- **Windows:** the `logs` folder next to the launcher
+- **Linux:** `~/.local/share/rock-band-blitz/logs`
+
+Include the launcher log (`launcher_*.log`) and the game log (`rbb_*.log`) from the session where it went wrong, and
+say what you were doing when it happened.
+
+### Known limitations
+
+- **Linux:** DLSS, FSR 3 frame generation and Xbox One instrument support through GameInput are Windows-only.
+- **Linux:** the launcher hides a few seconds after you press Play, rather than the moment the game window appears.
+- Frame rates above 60 are experimental.
+
+## 🛠️ Building from source
+
+The build scripts download the ReXGlue SDK, NativeXRenderer and RecompLauncher at fixed commits, apply this project's
+`patches/`, and recompile the game from your own `default.xex`. Put this repository inside the folder with your game
+files:
 
 ```
-D:\RockBandBlitz\            <- the game's files (default.xex, gen\, ...)
-D:\RockBandBlitz\RBBRecomp\     <- this repository
+RockBandBlitz/             <- your game files (default.xex, gen/, ...)
+RockBandBlitz/RBBRecomp/   <- this repository
 ```
+
+**Windows** (Visual Studio 2022 Build Tools with C++ and ATL, LLVM/Clang, CMake 3.25+, Git):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build.ps1           # your own build (out\build\win-amd64-release)
-powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Public   # the shareable package (package\)
+powershell -ExecutionPolicy Bypass -File tools\build.ps1           # a build for yourself
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Public   # the release zip, in package\
 ```
 
-`build.ps1` fetches the SDK, NativeXRenderer and RecompLauncher at the commits this project was written against and
-applies `patches\`. The first build takes a long time (the SDK is built from source).
-`-BlitzUltimate` also builds the Blitz Ultimate mod on your PC (needs Python) and adds it to the launcher's mods.
-
-### Converting Clone Hero songs
-
-The launcher's **Convert** tab makes Clone Hero songs (a song folder with `song.ini`, a folder of them, or `.sng`
-files) into Rock Band 3 packages (`rb3con`) in a `RB3-Blitz Conversions` folder inside your DLC folder, where the game reads
-them. It uses [Onyx](https://github.com/mtolly/onyx) (GPL v3), which the build scripts put in `onyx/` next to the
-launcher. Choose your DLC folder on the DLC tab first.
-
-### Linux and the Steam Deck
-
-A native Linux build of the game and its launcher (the same pages; drawn with Vulkan through SDL), built on the
-machine itself with `tools/build-linux.sh`. On a Steam Deck, in Desktop Mode, inside a Distrobox container
-(SteamOS is read-only; Distrobox comes with it):
+**Linux / Steam Deck** (Ubuntu 24.04; on the Deck, in a Distrobox container in Desktop Mode):
 
 ```bash
 distrobox create --name rbb-build --image ubuntu:24.04
 distrobox enter rbb-build
-bash ~/RockBandBlitz/RBBRecomp/tools/build-linux.sh --install-deps --jobs 4 --desktop-entry   # the first time
-bash ~/RockBandBlitz/RBBRecomp/tools/build-linux.sh --jobs 4                                  # later builds
+bash RBBRecomp/tools/build-linux.sh --install-deps --jobs 4   # the first time
+bash RBBRecomp/tools/build-linux.sh --jobs 4                  # later builds
 ```
 
-Same layout as on Windows (the game's files around `RBBRecomp/`). The result is one file,
-`out/RBBRecomp-<version>-x86_64.AppImage`, with the launcher, the game and their libraries; it runs on SteamOS itself,
-outside the container (`--game` starts the game without the launcher). Settings, saves, logs, mods and installed game
-files go to `~/.local/share/rock-band-blitz/`, or beside the AppImage in a `RBBRecomp-<version>-x86_64.AppImage.home`
-folder if you make one. For Game Mode add the AppImage to Steam as a Non-Steam Game.
+This makes `out/RBBRecomp-<version>-x86_64.AppImage`. Settings, saves, mods and the installed game are kept in
+`~/.local/share/rock-band-blitz/`.
 
-What Linux lacks: DLSS, FSR 3 and frame generation (Windows-only libraries), and GameInput (Xbox One guitars); the
-launcher hides a few seconds after Play instead of when the game's window appears.
+The first build takes a while, because the SDK is built from source.
 
-## Credits and licenses
+## 🙏 Credits
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Rock Band Blitz is a trademark of its owners; this project is
-not affiliated with or endorsed by them.
+- [ElGuslml](https://github.com/ElGuslml), for the [ReXGlue SDK](https://github.com/ElGuslml/rexglue-sdk) (`recomp`
+  branch), [NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer) and
+  [RecompLauncher](https://github.com/ElGuslml/RecompLauncher), which this project is built on
+- [Onyx](https://github.com/mtolly/onyx) by mtolly, used by the Convert tab (GPL v3, shipped as a separate program)
+- [Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate), the mod supported in the Mods tab
+- Harmonix, for Rock Band Blitz
+
+The full list of third-party licenses is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## 📜 License
+
+This project's own code is under the [MIT License](LICENSE). Third-party components keep their own licenses. Rock Band
+Blitz and its content belong to their owners.
