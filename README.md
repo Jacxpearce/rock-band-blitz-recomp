@@ -90,8 +90,7 @@ RockBandBlitz/RBBRecomp/   <- this repository
 **Windows** (Visual Studio 2022 Build Tools with C++ and ATL, LLVM/Clang, CMake 3.25+, Git):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build.ps1           # a build for yourself
-powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Public   # the release zip, in package\
+powershell -ExecutionPolicy Bypass -File tools\build.ps1
 ```
 
 **Linux / Steam Deck** (Ubuntu 24.04; on the Deck, in a Distrobox container in Desktop Mode):
@@ -112,7 +111,7 @@ The first build takes a while, because the SDK is built from source.
 
 - [ElGuslml](https://github.com/ElGuslml), for the [ReXGlue SDK](https://github.com/ElGuslml/rexglue-sdk) (`recomp`
   branch), [NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer) and
-  [RecompLauncher](https://github.com/ElGuslml/RecompLauncher), which this project is built on
+  [RecompLauncher](https://github.com/ElGuslml/RecompLauncher), which this project is built with
 - [Onyx](https://github.com/mtolly/onyx) by mtolly, used by the Convert tab (GPL v3, shipped as a separate program)
 - [Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate), the mod supported in the Mods tab
 - [Chillax](https://www.fontshare.com/fonts/chillax) by Indian Type Foundry, the Recompiled plate's lettering
