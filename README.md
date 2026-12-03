@@ -32,8 +32,6 @@ This project is not affiliated with or endorsed by Harmonix.
    and installs it for you.
 4. Press **Play**.
 
-Encrypted song audio needs your own `mogg_keys.txt` next to the game. None is included.
-
 On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game, add --game to launch options to boot straight into the game.
 
 ## 💻 Requirements
