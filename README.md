@@ -72,10 +72,11 @@ Open an [issue](https://github.com/Jacxpearce/rock-band-blitz-recomp/issues) and
 Include the launcher log (`launcher_*.log`) and the game log (`rbb_*.log`) from the session where it went wrong, and
 say what you were doing when it happened.
 
-### Known limitations
+### Known limitations/Issues
 
 - **Linux:** DLSS, FSR 3 frame generation are windows only.
 - **Linux:** the launcher hides a few seconds after you press Play, rather than the moment the game window appears.
+- **Linux:** if the game is left open when putting the steam deck to sleep, the game will crash shortly after being awake, currently investigating 
 - Frame rates above 60 are experimental.
 
 ## 🛠️ Building from source
