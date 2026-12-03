@@ -48,9 +48,8 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game, add
 - **Higher frame rates:** 75, 90, 120, 144, 160, 165 or 240 FPS, with V-Sync
 - **Proper Ultrawide support:** the cameras widens to fit your screen instead of stretching to fit
 - **A launcher** for settings, controls, profiles, achievements, DLC and mods
-- **Install from your own package:** the launcher installs the game from your Xbox Live Arcade package
-- **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored as saved games (in
-  `00000001` folders) work too.
+- **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored in
+  `00000001` folders work too.
 - **Clone Hero song conversions:** turn Clone Hero song folders and `.sng` files into Rock Band 3 song packages, right in the
   launcher thanks to [onyx](https://github.com/mtolly/onyx)
 - **Mod packs:** add [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate) (Xbox Build) straight from it's zip
