@@ -51,8 +51,8 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game, add
 - **Install from your own package:** the launcher installs the game from your Xbox Live Arcade package
 - **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored as saved games (in
   `00000001` folders) work too.
-- **Clone Hero conversion:** turn Clone Hero song folders and `.sng` files into Rock Band 3 song packages, right in the
-  launcher thank to [onyx](https://github.com/mtolly/onyx)
+- **Clone Hero song conversions:** turn Clone Hero song folders and `.sng` files into Rock Band 3 song packages, right in the
+  launcher thanks to [onyx](https://github.com/mtolly/onyx)
 - **Mod packs:** add [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate) (Xbox Build) straight from it's zip
 - **No "dirty disk" error:** a custom song that can't be read is skipped instead of stopping the game
 - **Button glyphs:** the game's prompts and the launcher show the buttons of the controller you play with. Xbox, PlayStation, Steam Deck or Nintendo Switch, changing when you switch controllers, or one set you choose
