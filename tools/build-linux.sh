@@ -286,6 +286,10 @@ make_appdir() {
     echo "rbb or the launcher is missing from $BUILD_DIR"
     return 1
   fi
+  # The button glyphs (the launcher's hints and the game's prompts, src/glyphs.cpp).
+  cp -a "$PROJECT_DIR/glyphs" "$program/glyphs" || return 1
+  # The Recompiled logo's plate (src/menu_logo.cpp).
+  cp -a "$PROJECT_DIR/logo" "$program/logo" || return 1
   # Onyx, whole (its own libraries and resources), for the Convert tab: onyx/AppRun.
   cp -a "$ONYX_DIR" "$program/onyx" || return 1
   printf '%s\n' "Onyx $ONYX_VERSION by Michael Tolly: https://github.com/mtolly/onyx" \

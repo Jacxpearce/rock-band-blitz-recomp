@@ -20,6 +20,21 @@ index 4a83860..1393081 100644
  if(TARGET Diligent-SuperResolution-static AND DILIGENT_DLSS_SUPPORTED)
    target_link_libraries(native_x_renderer PRIVATE Diligent-SuperResolution-static)
    target_compile_definitions(native_x_renderer PRIVATE NATIVE_X_RENDERER_DLSS=1)
+diff --git a/include/native_x_renderer/native_x_renderer.h b/include/native_x_renderer/native_x_renderer.h
+index 839ea18..1cb58c3 100644
+--- a/include/native_x_renderer/native_x_renderer.h
++++ b/include/native_x_renderer/native_x_renderer.h
+@@ -293,6 +293,10 @@ int RunToolMode(const Profile& profile, const std::filesystem::path& game_data_r
+ // EDRAM tiles).
+ bool Renders();
+ 
++// The game's frames so far: its Present calls (on its Direct3D thread), counted while NativeXRenderer's hooks are on
++// (0 otherwise). For a game's own watch of its frame times (Rock Band Blitz's hitch report).
++uint32_t GuestFrames();
++
+ // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
+ // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,
+ // below 1 for a taller one. The game's camera hooks widen its 16:9 views by it. 1 otherwise. Fixed at
 diff --git a/src/device.cpp b/src/device.cpp
 index 6fe6ccc..5d2c913 100644
 --- a/src/device.cpp
@@ -330,6 +345,19 @@ index c96da05..43c33e6 100644
    };
  #undef XN_LOAD_SHADER
    for (const Code& code : codes) {
+diff --git a/src/native_x_renderer.cpp b/src/native_x_renderer.cpp
+index e1e4ed4..f75097f 100644
+--- a/src/native_x_renderer.cpp
++++ b/src/native_x_renderer.cpp
+@@ -98,6 +98,8 @@ void Initialize(const Profile& profile, rex::system::IGraphicsSystem* graphics,
+ 
+ bool Renders() { return g_renderer; }
+ 
++uint32_t GuestFrames() { return g_frame.load(std::memory_order_relaxed); }
++
+ double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
+ 
+ void SetGameAspectBox(bool on) {
 diff --git a/src/platform.cpp b/src/platform.cpp
 new file mode 100644
 index 0000000..c35915b

@@ -24,3 +24,20 @@ Onyx by Michael Tolly (https://github.com/mtolly/onyx), release 20261111, is inc
 Convert tab runs it to make Clone Hero songs into Rock Band 3 packages. Onyx is free software under the GNU General
 Public License v3 (its LICENSE.txt, also in `licenses/Onyx-LICENSE.txt`); its source code for this release is at
 https://github.com/mtolly/onyx/tree/20261111. It is not part of this project's code, which only starts it.
+
+## Controller button glyphs (`glyphs/`)
+
+The button pictures in `glyphs/` (Xbox Series, PlayStation 5, Steam Deck and Nintendo Switch) are from Xelu's Free
+Controllers & Keyboard Prompts (https://thoseawesomeguys.com/prompts/), released into the public domain under
+Creative Commons Zero (CC0 1.0). The launcher draws its hints with them, and the game draws its button prompts with
+them (Controls > Glyphs). Xbox, PlayStation, Steam Deck and Nintendo Switch are trademarks of their owners.
+
+The game's own button font is not included: with a style chosen, the game reads it from the player's own installed
+copy and draws the new glyphs over it on the player's computer (`src/glyphs.cpp`).
+
+## The Recompiled logo's plate (`logo/`)
+
+`logo/recompiled_plate.png` is this project's own art. Its lettering is set in Chillax by Indian Type Foundry
+(https://www.fontshare.com/fonts/chillax), used under the ITF Free Font License, which allows pictures made with the
+font in games; the font itself is not included. The game's logo is not included either: the game draws the plate over
+the player's own copy of it on the player's computer (`src/menu_logo.cpp`).

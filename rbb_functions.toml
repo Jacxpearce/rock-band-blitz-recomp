@@ -140,3 +140,11 @@
 address = 0x821FF7AC   # addi r3,r31,512 (sub_821FF728, after the aspect: f31 = the view's height / width)
 name = "RBBCameraAspectHook"
 registers = ["r31", "f31"]
+
+# 0x821FF8BC: both of sub_821FF728's projection paths meet (lwz r11,0(r31)), the frustum and the projection built.
+# With Vert+ the hook above wrote a taller vertical field of view into [cam+712] for them; this puts the camera's own
+# back (src/widescreen.cpp).
+[[midasm_hook]]
+address = 0x821FF8BC
+name = "RBBCameraAspectRestoreHook"
+registers = ["r31"]

@@ -13,6 +13,13 @@
 // (sub_8231F428 with near [cam+704], far [cam+708], the vertical field of view [cam+712] and f31) and the projection.
 // A vertical field of view of 0 is a parallel projection (2D), left alone, as are the cameras that render to a
 // texture (their own aspect ratio).
+//
+// Vert+: on a screen taller than 16:9 (16:10, 4:3) the cameras keep their horizontal view and see more at the top and
+// bottom instead. The vertical field of view [cam+712] feeds the frustum (sub_8231F428's f3) and the projection
+// (read again after it): the hook at 0x821FF7AC writes a taller one there, and the hook at 0x821FF8BC, where
+// both of the projection's paths meet, puts the camera's own back before anything else reads it. The game turns
+// the field of view into a tangent with tan(fov * [0x8200D918]); the taller one is atan(tan(fov * k) / factor) / k,
+// whatever the unit.
 
 #include "widescreen.h"
 
@@ -24,6 +31,7 @@
 #include <rex/system/xmemory.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 #include "project.h"
@@ -42,10 +50,21 @@ std::atomic<double> g_aspect_factor{1.0};
 // RndCam fields (sub_821FF728).
 constexpr uint32_t kCamYFov = 712;
 constexpr uint32_t kCamTargetTexture = 756;
+// The factor the game multiplies the field of view by before its tangent (sub_821FF728 and sub_8231F428).
+constexpr uint32_t kFovToTangentAngle = 0x8200D918;
 
-const uint8_t* GuestBase() {
+// Vert+: the camera whose field of view the first hook made taller, and its own, for the second hook.
+thread_local uint32_t t_taller_camera = 0;
+thread_local uint32_t t_own_fov_bits = 0;
+
+uint8_t* GuestBase() {
   auto* kernel = rex::system::kernel_state();
   return kernel && kernel->memory() ? kernel->memory()->virtual_membase() : nullptr;
+}
+
+void StoreWord(uint8_t* base, uint32_t address, uint32_t value) {
+  value = __builtin_bswap32(value);
+  std::memcpy(base + address, &value, 4);
 }
 
 uint32_t LoadWord(const uint8_t* base, uint32_t address) {
@@ -68,16 +87,20 @@ namespace rbb {
 void SetOutputSize(uint32_t width, uint32_t height) {
   double factor = 1.0;
   if (native_x_renderer::Renders()) {
-    // NativeXRenderer renders at the output's aspect ratio when it fills it: follow its factor. Only wider views
-    // are widened; a taller output keeps the game's 16:9 cameras.
+    // NativeXRenderer renders at the output's aspect ratio when it fills it: follow its factor. A wider output
+    // widens the cameras (Hor+), a taller one makes them taller (Vert+).
     const double native = native_x_renderer::AspectFactor();
-    if (native > 1.0) factor = native;
+    if (native > 0.0) factor = native;
   } else if (REXCVAR_GET(rbb_ultrawide) && width > 0 && height > 0) {
-    const double aspect = double(width) / double(height);
-    if (aspect > kGuestAspect) factor = aspect / kGuestAspect;
+    factor = (double(width) / double(height)) / kGuestAspect;
   }
+  if (std::abs(factor - 1.0) < 0.005) factor = 1.0;
   if (g_aspect_factor.exchange(factor) != factor) {
-    REXLOG_INFO("[ultrawide] output {}x{}: cameras widened by {:.4f}", width, height, factor);
+    if (factor >= 1.0) {
+      REXLOG_INFO("[ultrawide] output {}x{}: cameras widened by {:.4f} (Hor+)", width, height, factor);
+    } else {
+      REXLOG_INFO("[ultrawide] output {}x{}: cameras made taller by {:.4f} (Vert+)", width, height, 1.0 / factor);
+    }
   }
 }
 
@@ -87,12 +110,35 @@ double AspectFactor() { return g_aspect_factor.load(std::memory_order_relaxed); 
 
 // 0x821FF7AC (sub_821FF728, RndCam's projection update): r31 the camera, f31 its view's height over width.
 void RBBCameraAspectHook(PPCRegister& r31, PPCRegister& f31) {
+  t_taller_camera = 0;
   const double factor = g_aspect_factor.load(std::memory_order_relaxed);
-  if (factor <= 1.0) return;
-  const uint8_t* base = GuestBase();
+  if (factor == 1.0) return;
+  uint8_t* base = GuestBase();
   if (!base) return;
   const uint32_t camera = r31.u32;
   if (LoadWord(base, camera + kCamTargetTexture) != 0) return;  // renders to a texture: its own aspect ratio
-  if (LoadFloat(base, camera + kCamYFov) == 0.0f) return;        // a parallel projection (2D)
+  const float fov = LoadFloat(base, camera + kCamYFov);
+  if (fov == 0.0f) return;                                       // a parallel projection (2D)
+  // The view's height over its width: smaller for a wider screen (Hor+), larger for a taller one.
   f31.f64 /= factor;
+  if (factor > 1.0) return;
+  // Vert+: the horizontal view kept, so a taller vertical one.
+  const double k = LoadFloat(base, kFovToTangentAngle);
+  const double tangent = std::tan(double(fov) * k);
+  if (k == 0.0 || !std::isfinite(tangent) || tangent <= 0.0) return;
+  const float taller = float(std::atan(tangent / factor) / k);
+  uint32_t bits;
+  std::memcpy(&bits, &taller, 4);
+  t_own_fov_bits = LoadWord(base, camera + kCamYFov);
+  t_taller_camera = camera;
+  StoreWord(base, camera + kCamYFov, bits);
+}
+
+// 0x821FF8BC (sub_821FF728, both of the projection's paths met): the camera's own vertical field of view back.
+void RBBCameraAspectRestoreHook(PPCRegister& r31) {
+  if (t_taller_camera == 0) return;
+  if (t_taller_camera == r31.u32) {
+    if (uint8_t* base = GuestBase()) StoreWord(base, t_taller_camera + kCamYFov, t_own_fov_bits);
+  }
+  t_taller_camera = 0;
 }

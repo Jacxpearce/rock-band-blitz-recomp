@@ -1,4 +1,5 @@
-// rbb - ultrawide displays: the game's 16:9 cameras widened to the window's aspect ratio (Hor+).
+// rbb - screens that are not 16:9: the game's cameras widened for a wider one (Hor+), made taller for a taller one
+// (Vert+).
 
 #pragma once
 

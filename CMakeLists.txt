@@ -55,6 +55,11 @@ set(RBB_SOURCES
     src/rbb_mogg_keys.cpp           # song audio keys
     src/options.cpp                 # Rock Band Blitz Launcher's options, the frame rate, user data and profiles
     src/widescreen.cpp              # ultrawide: the game's cameras widened to the window (Hor+)
+    src/glyphs.cpp                  # the button glyphs in the game (rbb_glyphs; glyphs/ next to the game)
+    src/hitch_report.cpp            # the hitch report: where a long frame's time goes (rbb_hitch_report)
+    src/song_lookup.cpp             # the song list's lookup by id without a list walk (rbb_fast_song_lookup)
+    src/menu_logo.cpp               # the main menu's logo (rbb_menu_logo; logo/ next to the game)
+    src/milo_assets.cpp             # the installed game's archive and textures, read for both
     src/quit_prompt.cpp             # "Quit the game?" with B on the main menu
     src/mods.cpp                    # the launcher's Mods tab: no dirty disk error, Blitz Ultimate's patch archive
     src/crash_handler.cpp           # a crash's place and call stack in the log, and a minidump
@@ -78,7 +83,8 @@ target_link_libraries(rbb PRIVATE native_x_renderer)
 native_x_renderer_copy_runtime(rbb)   # NVIDIA's DLSS runtime next to the executable
 
 # rex_app.h needs Dear ImGui's headers when the SDK is built from source (the symbols come from rexruntime).
-target_include_directories(rbb PRIVATE "${REXSDK_DIR}/thirdparty/imgui" src res)
+target_include_directories(rbb PRIVATE "${REXSDK_DIR}/thirdparty/imgui" src res
+                           "${REXSDK_DIR}/thirdparty/stb" "${REXSDK_DIR}/thirdparty/xxHash")
 
 # Crash reports (src/crash_handler.cpp): dbghelp for the minidump, and the linker's map next to rbb.exe (rbb on
 # Linux), from which the report names the recompiled game's functions (sub_<guest address>).
@@ -106,6 +112,14 @@ else()
     # The crash report's names (src/crash_handler.cpp): ld.lld's map next to rbb.
     target_link_options(rbb PRIVATE -fuse-ld=lld "LINKER:-Map=$<TARGET_FILE_DIR:rbb>/rbb.map")
 endif()
+
+# The button glyphs (glyphs/: one folder of pictures a controller), next to the game and the launcher: the launcher's
+# hints draw them, and the game draws its prompts with them (src/glyphs.cpp, rbb_glyphs). And the Recompiled logo's
+# plate (logo/, src/menu_logo.cpp, rbb_menu_logo).
+add_custom_command(TARGET rbb POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/glyphs" "$<TARGET_FILE_DIR:rbb>/glyphs"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/logo" "$<TARGET_FILE_DIR:rbb>/logo"
+    VERBATIM)
 
 # The public package (tools/build.ps1 -Public): no game data of any kind in the executables. Without this machine's
 # game folder (the player puts their own copy in assets\\ next to rbb.exe) and without the song audio keys built in

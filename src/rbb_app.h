@@ -20,6 +20,9 @@
 #include "options.h"
 #include "project.h"
 #include "crash_handler.h"
+#include "glyphs.h"
+#include "hitch_report.h"
+#include "menu_logo.h"
 #include "mods.h"
 #include "package_install.h"
 #include "quit_prompt.h"
@@ -116,6 +119,7 @@ class RbbApp : public rex::ReXApp {
     // The launcher's mod packs (Mods > Packs); a patch archive pack (Blitz Ultimate) is the game's update: device.
     std::filesystem::path update = rbb::ConfigureModPacks(paths.user_data_root);
     if (update.empty()) update = rbb::BlitzUltimateFolder();  // the older Mods switch (tools\build.ps1 -BlitzUltimate)
+    update_root_ = update;
     if (!update.empty()) {
       paths.update_data_root = update;
       // The mod saves its settings and scores in the game's folder (GAME:/ulti_settings.dta, GAME:/SCORES).
@@ -144,8 +148,24 @@ class RbbApp : public rex::ReXApp {
                                   window(), runtime() ? runtime()->cache_root() : std::filesystem::path());
     // B on the main menu asks "Quit the game?" (src/quit_prompt.cpp).
     rbb::RegisterQuitPrompt();
+    // The button glyphs chosen in the launcher (src/glyphs.cpp): the game's atlas made again with them.
+    rbb::ApplyGameGlyphs(game_data_root(), rex::filesystem::GetExecutablePath().parent_path() / "glyphs",
+                         user_data_root() / "cache" / "glyphs", runtime() ? runtime()->input_system() : nullptr);
+    // The main menu's logo (src/menu_logo.cpp): the game's, Blitz Ultimate's or Recompiled.
+    rbb::ApplyMenuLogo(game_data_root(), update_root_, rex::filesystem::GetExecutablePath().parent_path() / "logo",
+                       user_data_root() / "cache" / "menu_logo");
+    // A long frame's report in the log, when asked for (src/hitch_report.cpp, rbb_hitch_report).
+    rbb::StartHitchReport();
     // Ultrawide (src/widescreen.cpp): the cameras' aspect ratio follows the window.
     if (window()) rbb::SetOutputSize(window()->GetActualPhysicalWidth(), window()->GetActualPhysicalHeight());
+  }
+  // The folder mounted as the game's update: device (a patch archive mod pack), or empty (OnFinalizePaths).
+  std::filesystem::path update_root_;
+
+  void OnShutdown() override {
+    // Automatic glyphs (src/glyphs.cpp) stop following the controller before the input system goes.
+    rbb::StopGameGlyphs();
+    rbb::StopHitchReport();
   }
   void OnWindowPixelSizeChanged(uint32_t pixel_width, uint32_t pixel_height) override {
     rex::ReXApp::OnWindowPixelSizeChanged(pixel_width, pixel_height);

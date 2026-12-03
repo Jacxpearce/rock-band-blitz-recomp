@@ -11,6 +11,33 @@ index 3c1b624d..f3583fc7 100644
  
      kLoadShaderCount,
      kLoadShaderIndexUnknown = kLoadShaderCount,
+diff --git a/include/rex/ui/overlay/quit_prompt.h b/include/rex/ui/overlay/quit_prompt.h
+index 41c0a104..e5de2759 100644
+--- a/include/rex/ui/overlay/quit_prompt.h
++++ b/include/rex/ui/overlay/quit_prompt.h
+@@ -8,7 +8,9 @@
+  */
+ 
+ #include <cstdint>
++#include <filesystem>
+ #include <functional>
++#include <utility>
+ 
+ #include <rex/input/input.h>
+ 
+@@ -57,6 +59,12 @@ void OfferQuitPrompt();
+ // it must not call back into this API. An empty function removes it. Works together with OfferQuitPrompt().
+ void SetQuitPromptCondition(std::function<bool()> condition);
+ 
++// The choices' controller buttons as pictures: `glyphs` returns the image files (PNG) of the buttons that accept and
++// cancel (A's and B's places: a PlayStation controller's cross and circle, say), asked whenever the dialog is drawn,
++// so they follow the controller in use. Empty paths, or none set: colored discs with the letters A and B. Any
++// thread; the function runs on the UI thread. Added on the recomp branch for Rock Band Blitz's button glyphs.
++void SetQuitPromptGlyphs(std::function<std::pair<std::filesystem::path, std::filesystem::path>()> glyphs);
++
+ // The dialog's language: the same as SetOverlayLanguage (rex/ui/overlay/overlay_language.h), which sets it for
+ // every dialog of the SDK; kept for the games that call it.
+ void SetQuitPromptLanguage(uint32_t xlanguage);
 diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
 index 8b1c76a3..69f87ab1 100644
 --- a/src/core/exception_handler_posix.cpp
@@ -59,6 +86,69 @@ index ef5bdf4e..2c107d50 100644
    return s;
  #endif
  }
+diff --git a/src/core/seh_posix.cpp b/src/core/seh_posix.cpp
+index 5e0a9328..c67a12d5 100644
+--- a/src/core/seh_posix.cpp
++++ b/src/core/seh_posix.cpp
+@@ -19,6 +19,22 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+ namespace rex::platform {
+ 
+ static thread_local SehThreadState tls_seh_state;
++
++// RBB: the handlers from before seh_initialize (a game's crash report), given each signal outside an SEH region.
++static struct sigaction g_previous_sigsegv;
++static struct sigaction g_previous_sigbus;
++static struct sigaction g_previous_sigfpe;
++static struct sigaction g_previous_sigill;
++
++static struct sigaction* previous_action(int sig) {
++  switch (sig) {
++    case SIGSEGV: return &g_previous_sigsegv;
++    case SIGBUS: return &g_previous_sigbus;
++    case SIGFPE: return &g_previous_sigfpe;
++    case SIGILL: return &g_previous_sigill;
++    default: return nullptr;
++  }
++}
+ static thread_local bool tls_seh_active = false;
+ 
+ SehThreadState& seh_thread_state() {
+@@ -34,9 +50,17 @@ int seh_filter(uint32_t /*code*/, void* /*ep*/) {
+ static void signal_handler(int sig, siginfo_t* info, void* /*ucontext*/) {
+   // Only handle if we're in SEH-protected code
+   if (!tls_seh_active) {
+-    // Not in SEH region - restore default handler and re-raise
+-    signal(sig, SIG_DFL);
+-    raise(sig);
++    // Not in SEH region. RBB: the handler from before this one takes it (the game's crash report, which then gives
++    // it to the system), not the system's default directly: a crash was a core dump with nothing in the game's log.
++    // A fault from an instruction happens again when it runs again, now under that handler; a signal sent on purpose
++    // is sent again.
++    struct sigaction* previous = previous_action(sig);
++    if (previous) {
++      sigaction(sig, previous, nullptr);
++    } else {
++      signal(sig, SIG_DFL);
++    }
++    if (!info || info->si_code <= 0) raise(sig);
+     return;
+   }
+ 
+@@ -110,10 +134,10 @@ void seh_initialize() {
+   sigemptyset(&sa.sa_mask);
+   sa.sa_flags = SA_SIGINFO | SA_NODEFER;  // SA_NODEFER allows re-entry for nested exceptions
+ 
+-  sigaction(SIGSEGV, &sa, nullptr);
+-  sigaction(SIGBUS, &sa, nullptr);
+-  sigaction(SIGFPE, &sa, nullptr);
+-  sigaction(SIGILL, &sa, nullptr);
++  sigaction(SIGSEGV, &sa, &g_previous_sigsegv);
++  sigaction(SIGBUS, &sa, &g_previous_sigbus);
++  sigaction(SIGFPE, &sa, &g_previous_sigfpe);
++  sigaction(SIGILL, &sa, &g_previous_sigill);
+ }
+ 
+ bool& seh_active() {
 diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
 index 3e6a477d..46bd4912 100644
 --- a/src/graphics/pipeline/texture/cache.cpp
@@ -962,6 +1052,152 @@ index c14c88c5..fabc07e9 100644
        REXSYS_WARN("Content package {} skipped: not downloadable content", line);
        ++skipped;
        continue;
+diff --git a/src/ui/overlay/quit_prompt.cpp b/src/ui/overlay/quit_prompt.cpp
+index 2863b069..c954a7b4 100644
+--- a/src/ui/overlay/quit_prompt.cpp
++++ b/src/ui/overlay/quit_prompt.cpp
+@@ -13,6 +13,9 @@
+ #include <atomic>
+ #include <chrono>
+ #include <cmath>
++#include <fstream>
++#include <map>
++#include <memory>
+ #include <mutex>
+ 
+ #include <imgui.h>
+@@ -21,7 +24,9 @@
+ #include <rex/logging.h>
+ #include <rex/system/flags.h>
+ #include <rex/ui/imgui_dialog.h>
++#include <rex/ui/image_decode.h>
+ #include <rex/ui/imgui_drawer.h>
++#include <rex/ui/immediate_drawer.h>
+ #include <rex/ui/overlay/overlay_language.h>
+ #include <rex/ui/windowed_app_context.h>
+ 
+@@ -86,6 +91,8 @@ struct State {
+   std::function<void()> accept;
+   std::atomic<int64_t> offered_at{0};  // Clock ticks of the last OfferQuitPrompt(); 0 = never
+   std::function<bool()> condition;     // SetQuitPromptCondition(): asked when a press of B begins
++  // SetQuitPromptGlyphs(): the accept and cancel buttons' pictures (files), or none.
++  std::function<std::pair<std::filesystem::path, std::filesystem::path>()> glyphs;
+   bool open = false;                   // the dialog is open (or opening); the input blocker is held
+   bool accepted = false;               // the player confirmed: the window is closing
+   std::array<uint16_t, kMaxUsers> buttons{};  // each user's buttons at the guest's last read (the filter)
+@@ -169,11 +176,22 @@ class QuitPromptDialog final : public ImGuiDialog {
+     float choice_y = max.y - p.Px(kPad) - p.Px(kChoiceHeight);
+     float choice_x = min.x + (width - choices_width) * 0.5f;
+     ImGui::SetCursorScreenPos(ImVec2(choice_x, choice_y));
+-    if (Choice(p, "##quit", 'A', ImVec4(0.376f, 0.690f, 0.188f, 1.0f), texts.quit, quit_width)) {
++    // The game's button pictures, when it gives them (SetQuitPromptGlyphs).
++    std::function<std::pair<std::filesystem::path, std::filesystem::path>()> glyphs;
++    {
++      std::lock_guard lock(GetState().mutex);
++      glyphs = GetState().glyphs;
++    }
++    std::pair<std::filesystem::path, std::filesystem::path> files;
++    if (glyphs) files = glyphs();
++    ImmediateTexture* accept_picture = Picture(files.first);
++    ImmediateTexture* cancel_picture = Picture(files.second);
++    if (Choice(p, "##quit", 'A', ImVec4(0.376f, 0.690f, 0.188f, 1.0f), texts.quit, quit_width, accept_picture)) {
+       Accept();
+     }
+     ImGui::SetCursorScreenPos(ImVec2(choice_x + quit_width + p.Px(kGap), choice_y));
+-    if (Choice(p, "##cancel", 'B', ImVec4(0.784f, 0.188f, 0.188f, 1.0f), texts.cancel, cancel_width)) {
++    if (Choice(p, "##cancel", 'B', ImVec4(0.784f, 0.188f, 0.188f, 1.0f), texts.cancel, cancel_width,
++               cancel_picture)) {
+       Cancel();
+     }
+     ImGui::End();
+@@ -212,8 +230,39 @@ class QuitPromptDialog final : public ImGuiDialog {
+     return p.Px(14.0f + 24.0f + 10.0f + 18.0f) + p.Measure(dialog::Font::kSemiBold, 15.0f, label);
+   }
+ 
++  // A picture of a button (SetQuitPromptGlyphs), read once; null when there is none or it cannot be read.
++  ImmediateTexture* Picture(const std::filesystem::path& file) {
++    if (file.empty()) return nullptr;
++    ImmediateDrawer* drawer = imgui_drawer() ? imgui_drawer()->immediate_drawer() : nullptr;
++    if (drawer != pictures_drawer_) {
++      pictures_.clear();
++      pictures_drawer_ = drawer;
++    }
++    if (!drawer) return nullptr;
++    auto it = pictures_.find(file);
++    if (it != pictures_.end()) return it->second.get();
++    std::unique_ptr<ImmediateTexture> texture;
++    std::ifstream in(file, std::ios::binary | std::ios::ate);
++    if (in) {
++      std::vector<uint8_t> bytes(static_cast<size_t>(in.tellg()));
++      in.seekg(0);
++      if (in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
++        int width = 0, height = 0;
++        std::vector<uint8_t> rgba = DecodeImageRGBA(bytes.data(), bytes.size(), width, height);
++        if (!rgba.empty() && width > 0 && height > 0) {
++          texture = drawer->CreateTexture(static_cast<uint32_t>(width), static_cast<uint32_t>(height),
++                                          ImmediateTextureFilter::kLinear, false, rgba.data());
++        }
++      }
++    }
++    if (!texture) REXLOG_WARN("[quit_prompt] {} could not be read: the button is drawn", file.string());
++    ImmediateTexture* raw = texture.get();
++    pictures_.emplace(file, std::move(texture));
++    return raw;
++  }
++
+   bool Choice(const dialog::Painter& p, const char* id, char letter, const ImVec4& color, const char* label,
+-              float width) {
++              float width, ImmediateTexture* picture = nullptr) {
+     using dialog::Font;
+     const DialogStyle& s = p.style();
+     ImVec2 origin = ImGui::GetCursorScreenPos();
+@@ -224,11 +273,19 @@ class QuitPromptDialog final : public ImGuiDialog {
+     p.Rect(origin, max, hovered ? s.hover : s.raised, 20.0f);
+     float disc = p.Px(24.0f);
+     ImVec2 center(origin.x + p.Px(14.0f) + disc * 0.5f, origin.y + size.y * 0.5f);
+-    p.list()->AddCircleFilled(center, disc * 0.5f, p.Color(color));
+-    char text[2] = {letter, 0};
+-    float letter_width = p.Measure(Font::kCondensedBold, 14.0f, text);
+-    p.Text(Font::kCondensedBold, 14.0f,
+-           ImVec2(center.x - letter_width * 0.5f, center.y - p.LineHeight(14.0f) * 0.5f), ImVec4(1, 1, 1, 1), text);
++    if (picture) {
++      // The game's picture of the button, a little larger than the disc (the pictures leave a margin around it).
++      const float half = disc * 0.65f;
++      p.list()->AddImage(reinterpret_cast<ImTextureID>(picture), ImVec2(center.x - half, center.y - half),
++                         ImVec2(center.x + half, center.y + half));
++    } else {
++      p.list()->AddCircleFilled(center, disc * 0.5f, p.Color(color));
++      char text[2] = {letter, 0};
++      float letter_width = p.Measure(Font::kCondensedBold, 14.0f, text);
++      p.Text(Font::kCondensedBold, 14.0f,
++             ImVec2(center.x - letter_width * 0.5f, center.y - p.LineHeight(14.0f) * 0.5f), ImVec4(1, 1, 1, 1),
++             text);
++    }
+     p.Text(Font::kSemiBold, 15.0f,
+            ImVec2(origin.x + p.Px(14.0f) + disc + p.Px(10.0f), origin.y + (size.y - p.LineHeight(15.0f)) * 0.5f),
+            s.text, label);
+@@ -237,6 +294,8 @@ class QuitPromptDialog final : public ImGuiDialog {
+ 
+   std::array<uint16_t, kMaxUsers> previous_{};
+   bool primed_ = false;
++  ImmediateDrawer* pictures_drawer_ = nullptr;
++  std::map<std::filesystem::path, std::unique_ptr<ImmediateTexture>> pictures_;
+ };
+ 
+ // The dialog is created and closed on the UI thread; these post there.
+@@ -335,6 +394,12 @@ void SetQuitPromptCondition(std::function<bool()> condition) {
+   state.condition = std::move(condition);
+ }
+ 
++void SetQuitPromptGlyphs(std::function<std::pair<std::filesystem::path, std::filesystem::path>()> glyphs) {
++  State& state = GetState();
++  std::lock_guard lock(state.mutex);
++  state.glyphs = std::move(glyphs);
++}
++
+ void SetQuitPromptLanguage(uint32_t xlanguage) {
+   SetOverlayLanguage(xlanguage);
+ }
 diff --git a/src/ui/renderdoc_api.cpp b/src/ui/renderdoc_api.cpp
 index e1a5287c..21cd72ff 100644
 --- a/src/ui/renderdoc_api.cpp
@@ -994,6 +1230,29 @@ index e1a5287c..21cd72ff 100644
    if (!renderdoc_api->library_.Load(platform::lib_names::kRenderDoc)) {
      return nullptr;
    }
+diff --git a/src/ui/rex_app.cpp b/src/ui/rex_app.cpp
+index e8c82a75..caa27b10 100644
+--- a/src/ui/rex_app.cpp
++++ b/src/ui/rex_app.cpp
+@@ -655,7 +655,17 @@ void ReXApp::LaunchModule() {
+       OnGuestThreadExit(main_thread.get());
+       REXLOG_INFO("Execution complete");
+       if (!shutting_down_.load(std::memory_order_acquire)) {
+-        app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
++        // RBB: the game quit itself (Rock Band Blitz's Exit game): ended as closing the window ends it (OnClosing),
++        // a hard exit with code 0. The subsystems' teardown after the guest's exit corrupted the heap on Windows
++        // (0xC0000374), and the launcher reported the game as crashed.
++        app_context().CallInUIThread([this]() {
++          shutting_down_.store(true, std::memory_order_release);
++          OnShutdown();
++          REXLOG_INFO("The game quit itself; hard-exiting process.");
++          rex::input::mnk::ReleaseSystemShortcuts();
++          rex::FlushLogging();
++          std::_Exit(0);
++        });
+       }
+     });
+   });
 diff --git a/src/ui/window_sdl.cpp b/src/ui/window_sdl.cpp
 index e39f857d..7a501489 100644
 --- a/src/ui/window_sdl.cpp

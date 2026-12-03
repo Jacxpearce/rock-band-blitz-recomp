@@ -225,6 +225,16 @@ if ($Public) {
     }
     Copy-Item (Join-Path $LauncherDir 'LICENSE') (Join-Path $licenses 'RecompLauncher-LICENSE.txt') -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $LauncherDir 'fonts\OFL-*.txt') $licenses -ErrorAction SilentlyContinue
+    # The button glyphs (the project's glyphs\ folder, copied next to rbb.exe by the build): the launcher's and the game's.
+    $glyphs = Join-Path $PublicDir 'glyphs'
+    if (Test-Path $glyphs) {
+        Copy-Item -Recurse $glyphs (Join-Path $PackageDir 'glyphs')
+    } else {
+        Write-Host 'Package: glyphs\ not found in the build; the launcher draws its own glyphs.' -ForegroundColor Yellow
+    }
+    # The Recompiled logo's plate (the project's logo\ folder, copied next to rbb.exe by the build).
+    $logo = Join-Path $PublicDir 'logo'
+    if (Test-Path $logo) { Copy-Item -Recurse $logo (Join-Path $PackageDir 'logo') }
     # Onyx (the Convert tab), a program of its own with its license and where its source is.
     $onyx = Join-Path $PublicDir 'onyx'
     if (Test-Path (Join-Path $onyx 'onyx.exe')) {
@@ -261,10 +271,16 @@ Settings and saves are kept in userdata\ next to rbb.exe. Licenses of the includ
 Rock Band Blitz is a trademark of its owners; this project is not affiliated with or endorsed by them.
 "@ | Set-Content -Path (Join-Path $PackageDir 'README.txt') -Encoding ascii
     # Nothing of the game: no archive, header, executable image, song or picture of it.
-    # (Onyx's own folder aside: its pictures and files are its program's, not the game's.)
+    # (Onyx's own folder aside: its pictures and files are its program's, not the game's; and the glyphs' folder: the
+    # controllers' button pictures, CC0, none of the game's.)
     $onyxDir = Join-Path $PackageDir 'onyx'
+    $glyphsDir = Join-Path $PackageDir 'glyphs'
+    # and the logo's plate (logo\recompiled_plate.png, the project's own art).
+    $logoPlate = Join-Path $PackageDir 'logo\recompiled_plate.png'
     $gameFiles = Get-ChildItem -Path $PackageDir -Recurse -File |
         Where-Object { -not $_.FullName.StartsWith($onyxDir + [IO.Path]::DirectorySeparatorChar) } |
+        Where-Object { -not $_.FullName.StartsWith($glyphsDir + [IO.Path]::DirectorySeparatorChar) } |
+        Where-Object { $_.FullName -ne $logoPlate } |
         Where-Object { $_.Extension -in @('.ark', '.hdr', '.xex', '.mogg', '.milo', '.png', '.dta', '.dtb', '.ico', '.map', '.dmp') -or $_.Name -eq 'mogg_keys.txt' }
     if ($gameFiles) {
         Write-Host 'Package: files that must not be shared were found; nothing zipped:' -ForegroundColor Red

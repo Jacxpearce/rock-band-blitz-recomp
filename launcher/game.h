@@ -74,8 +74,8 @@ inline constexpr bool kShadowQuality = false;
 // blank's rate, which the game presents on. Rates above 60 are offered where the monitor reaches them.
 inline constexpr const char* kFrameRateCvar = GAME_FRAME_RATE_CVAR;
 inline constexpr bool kFrameRateIsBool = false;
-inline constexpr std::array<FrameRate, 7> kFrameRates{
-    {{60, 60}, {75, 75}, {120, 120}, {144, 144}, {160, 160}, {165, 165}, {240, 240}}};
+inline constexpr std::array<FrameRate, 8> kFrameRates{
+    {{60, 60}, {75, 75}, {90, 90}, {120, 120}, {144, 144}, {160, 160}, {165, 165}, {240, 240}}};
 inline constexpr int kFrameRateDefault = 60;
 
 // No MSAA switch of the game's own on the Xenos path.
@@ -102,7 +102,19 @@ inline constexpr bool kHasModPacks = true;
 // The Convert tab: Clone Hero songs and .sng files made into rb3con packages by Onyx, into <DLC folder>\RB3-Blitz Conversions
 // (tools/build.ps1 and tools/build-linux.sh put Onyx's command line in onyx\ next to the launcher).
 inline constexpr bool kHasConvert = true;
-inline constexpr std::array<Choice, 0> kChoices{};
+// Controls > Glyphs: the button glyphs, in the game (src/glyphs.cpp) and in the launcher (one setting for both):
+// automatic (the controller in use's, followed while playing), the Xbox 360's (the game's own), or one controller's
+// whatever is used, from the glyphs folder next to the game (in the game: drawn over its button font texture, with
+// NativeXRenderer). In the launcher's GlyphSet order (settings.h).
+inline constexpr const char* kGlyphValues[] = {"auto",       "original",   "xbox_series",
+                                               "playstation5", "steam_deck", "switch"};
+// Settings > Game: the main menu's logo (src/menu_logo.cpp): the game's, Blitz Ultimate's while it is on, or the
+// game's with this project's Recompiled plate (logo/ next to the game; with NativeXRenderer).
+inline constexpr const char* kMenuLogoValues[] = {"original", "ultimate", "recompiled"};
+inline constexpr std::array<Choice, 2> kChoices{{
+    {"rbb_glyphs", kGlyphValues, "auto", ToggleGroup::kControlsGlyphs, "", true},
+    {"rbb_menu_logo", kMenuLogoValues, "recompiled", ToggleGroup::kGame, "", true},
+}};
 inline constexpr bool kHighwayPreview = false;
 inline constexpr HighwayGallery kHighwayGallery{};
 inline constexpr HighwayAssets kHighwayAssets{};

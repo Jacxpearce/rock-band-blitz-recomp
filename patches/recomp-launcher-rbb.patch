@@ -323,7 +323,7 @@ index e472a4e..3f6c37b 100644
  
  std::string FormatDate(uint64_t filetime, uint32_t language) {
 diff --git a/app.cpp b/app.cpp
-index 52ec525..786cf5d 100644
+index 52ec525..9b61481 100644
 --- a/app.cpp
 +++ b/app.cpp
 @@ -5,11 +5,15 @@
@@ -422,17 +422,89 @@ index 52ec525..786cf5d 100644
    add(mic_meter_.stream != nullptr, "the microphone's meter");
    add(preparing_, "compiling shaders");
    add(launcher::GameInputStatus() == launcher::GameInputState::kInstalling, "GameInput's installer");
-@@ -360,7 +386,8 @@ const char* PageName(Page page) {
+@@ -212,8 +238,71 @@ void App::ReleaseAchievementIcons() {
+   }
+ }
+ 
++void App::UpdateGlyphPictures() {
++  // The game's row (rbb_glyphs, game.h), the launcher's too: Automatic follows the controller in use.
++  int chosen = kGlyphSetAutomatic;
++  for (size_t i = 0; i < game::kChoices.size(); ++i) {
++    if (std::string_view(game::kChoices[i].cvar) == "rbb_glyphs") chosen = settings_.o.choices[i];
++  }
++  if (chosen < kGlyphSetAutomatic || chosen > kGlyphSetSwitch) chosen = kGlyphSetAutomatic;
++  const int wanted = chosen == kGlyphSetAutomatic ? auto_glyph_set_ : chosen;
++  // The Xbox 360's: the launcher's own drawn Xbox buttons whatever the controller (the keyboard's keys stay).
++  if (wanted == kGlyphSetOriginal && glyph_style_ != ui::GlyphStyle::kKeyboard) {
++    ui::SetGlyphStyle(ui::GlyphStyle::kXbox, "Back");
++  }
++  if (wanted != glyph_pictures_set_) {
++    for (ImTextureID& texture : glyph_pictures_) {
++      if (texture != ImTextureID_Invalid) ui::gfx::DestroyTexture(texture);
++      texture = ImTextureID_Invalid;
++    }
++    glyph_pictures_set_ = wanted;
++    // kA, kB, kX, kY (by position: kA the bottom button), kLB, kRB, kView.
++    struct Set {
++      const char* folder;
++      std::array<const char*, ui::kPadButtonCount> files;
++    };
++    static const Set kSets[] = {
++        {"Xbox Series", {"XboxSeriesX_A", "XboxSeriesX_B", "XboxSeriesX_X", "XboxSeriesX_Y", "XboxSeriesX_LB",
++                         "XboxSeriesX_RB", "XboxSeriesX_View"}},
++        {"PlayStation 5", {"PS5_Cross", "PS5_Circle", "PS5_Square", "PS5_Triangle", "PS5_L1", "PS5_R1", "PS5_Share"}},
++        {"Steam Deck", {"SteamDeck_A", "SteamDeck_B", "SteamDeck_X", "SteamDeck_Y", "SteamDeck_L1", "SteamDeck_R1",
++                        "SteamDeck_Inventory"}},
++        // The Switch's by position: its bottom button is B, its right one A.
++        {"Switch", {"Switch_B", "Switch_A", "Switch_Y", "Switch_X", "Switch_LB", "Switch_RB", "Switch_Minus"}},
++    };
++    bool complete = wanted >= kGlyphSetXboxSeries && wanted <= kGlyphSetSwitch;
++    if (complete) {
++      const Set& set = kSets[wanted - kGlyphSetXboxSeries];
++      const std::filesystem::path folder = exe_dir_ / L"glyphs" / set.folder;
++      for (int i = 0; i < ui::kPadButtonCount && complete; ++i) {
++        std::optional<Rgba> picture = LoadPicture(folder / (std::string(set.files[size_t(i)]) + ".png"));
++        if (!picture) {
++          Log("glyphs: %s not found: the launcher draws its own", LogText((folder / set.files[size_t(i)]).wstring()).c_str());
++          complete = false;
++          break;
++        }
++        glyph_pictures_[size_t(i)] = ui::gfx::CreateTexture(picture->pixels.data(), picture->width, picture->height);
++      }
++      if (complete) Log("glyphs: %s", set.folder);
++    }
++    if (!complete) {
++      for (ImTextureID& texture : glyph_pictures_) {
++        if (texture != ImTextureID_Invalid) ui::gfx::DestroyTexture(texture);
++        texture = ImTextureID_Invalid;
++      }
++    }
++  }
++  ui::SetGlyphPictures(glyph_pictures_[0] != ImTextureID_Invalid ? glyph_pictures_.data() : nullptr);
++}
++
+ void App::ReleaseTextures() {
+   ReleaseAchievementIcons();
++  for (ImTextureID& texture : glyph_pictures_) {
++    ui::gfx::DestroyTexture(texture);
++    texture = ImTextureID_Invalid;
++  }
++  glyph_pictures_set_ = 0;
++  ui::SetGlyphPictures(nullptr);
+   ui::gfx::DestroyTexture(game_icon_);
+   game_icon_ = ImTextureID_Invalid;
+   for (ProfileGame& game : profile_games_) {
+@@ -360,7 +449,8 @@ const char* PageName(Page page) {
        "Settings: Display",
        "Settings: Graphics", "Settings: Effects", "Settings: Audio", "Settings: Game", "Settings: Online",
        "Settings: Updates",
 -      "Profiles",       "Profile",       "Profile: a game",   "Profile: edit"};
 +      "Profiles",       "Profile",       "Profile: a game",   "Profile: edit",
-+      "Convert"};
++      "Convert",        "Controls: Glyphs"};
    static_assert(std::size(kNames) == size_t(Page::kCount));
    return page < Page::kCount ? kNames[int(page)] : "?";
  }
-@@ -386,6 +413,12 @@ void App::WaitForTasks() {
+@@ -386,6 +476,12 @@ void App::WaitForTasks() {
    wait(profile_games_loading_, "the profile's games");
    wait(mod_packs_scan_, "the Mods folder's reading");
    wait(mod_pack_adding_, "a mod pack's addition");
@@ -445,7 +517,56 @@ index 52ec525..786cf5d 100644
    // A preparation stops between its reads and writes, its file left unwritten.
    if (mod_pack_preparation_.Get().state == ModPackPreparation::State::kRunning) {
      Log("closing: a mod pack's preparation cancelled");
-@@ -465,6 +498,7 @@ void App::FrameContents(ImVec2 size) {
+@@ -402,8 +498,32 @@ void App::Navigate(Page page, bool focus) {
+   }
+ }
+ 
+-void App::UseGlyphsOf(SDL_GamepadType type) {
++void App::UseGlyphsOf(SDL_JoystickID id) {
++  const SDL_GamepadType type = SDL_GetGamepadTypeForID(id);
+   glyphs_chosen_ = true;
++  // The picture set that looks like it (launcher next): a Steam Deck's own controls by their USB ids (SDL calls
++  // them a standard controller).
++  const bool steam_deck = SDL_GetGamepadVendorForID(id) == 0x28DE && SDL_GetGamepadProductForID(id) == 0x1205;
++  switch (type) {
++    case SDL_GAMEPAD_TYPE_PS3:
++    case SDL_GAMEPAD_TYPE_PS4:
++    case SDL_GAMEPAD_TYPE_PS5:
++      auto_glyph_set_ = kGlyphSetPlayStation5;
++      break;
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
++      auto_glyph_set_ = kGlyphSetSwitch;
++      break;
++    case SDL_GAMEPAD_TYPE_XBOX360:
++      // An Xbox 360 controller: the game's own buttons, the launcher's drawn ones.
++      auto_glyph_set_ = kGlyphSetOriginal;
++      break;
++    default:
++      auto_glyph_set_ = steam_deck ? kGlyphSetSteamDeck : kGlyphSetXboxSeries;
++      break;
++  }
+   switch (type) {
+     case SDL_GAMEPAD_TYPE_PS3:
+       glyph_style_ = ui::GlyphStyle::kPlayStation;
+@@ -452,7 +572,7 @@ void App::FrameContents(ImVec2 size) {
+     int count = 0;
+     SDL_JoystickID* pads = Gamepads(&count);
+     if (pads && count > 0) {
+-      UseGlyphsOf(SDL_GetGamepadTypeForID(pads[0]));
++      UseGlyphsOf(pads[0]);
+       glyphs_chosen_ = false;  // a connected controller's until an input says which
+     } else {
+       glyph_style_ = ui::GlyphStyle::kKeyboard;
+@@ -460,11 +580,13 @@ void App::FrameContents(ImVec2 size) {
+     SDL_free(pads);
+   }
+   ui::SetGlyphStyle(glyph_style_, view_label_);
++  UpdateGlyphPictures();
+   PollAchievements();
+   PollProfileGames();
    PollUpdates();
    PollDlc();
    PollModPacks();
@@ -453,7 +574,27 @@ index 52ec525..786cf5d 100644
    ImGuiViewport* viewport = ImGui::GetMainViewport();
    ImGui::SetNextWindowPos(viewport->Pos);
    ImGui::SetNextWindowSize(size);
-@@ -560,6 +594,9 @@ void App::FrameContents(ImVec2 size) {
+@@ -511,7 +633,10 @@ void App::FrameContents(ImVec2 size) {
+   ImRect main(ImVec2(origin.x, origin.y + header_height), ImVec2(origin.x + size.x, origin.y + size.y - footer_height));
+   page_rect_ = main;
+   // Another page (the Settings tab's categories count as one): it fades in.
+-  if (int key = IsSettingsPage(page_) ? int(Page::kDisplay) : IsModsPage(page_) ? int(Page::kModsHighway) : int(page_);
++  if (int key = IsSettingsPage(page_)   ? int(Page::kDisplay)
++                : IsModsPage(page_)      ? int(Page::kModsHighway)
++                : IsControlsPage(page_) ? int(Page::kControls)
++                                        : int(page_);
+       key != fade_key_) {
+     if (fade_key_ >= 0) StartFade();
+     fade_key_ = key;
+@@ -539,6 +664,7 @@ void App::FrameContents(ImVec2 size) {
+     case Page::kModsSound:
+     case Page::kModsTools:
+     case Page::kModsPacks:
++    case Page::kControlsGlyphs:
+     case Page::kDisplay:
+     case Page::kGraphics:
+     case Page::kEffects:
+@@ -560,6 +686,9 @@ void App::FrameContents(ImVec2 size) {
      case Page::kProfileEdit:
        ProfileEditPage(main);
        break;
@@ -463,7 +604,16 @@ index 52ec525..786cf5d 100644
      case Page::kCount:
        break;
    }
-@@ -724,6 +761,10 @@ bool App::OnEvent(const SDL_Event& event) {
+@@ -696,7 +825,7 @@ bool App::OnEvent(const SDL_Event& event) {
+       }
+       if ((event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || crossed) && NavigatesWith(which)) {
+         gamepad_used_ = true;
+-        UseGlyphsOf(SDL_GetGamepadTypeForID(which));
++        UseGlyphsOf(which);
+       }
+       break;
+     }
+@@ -724,6 +853,10 @@ bool App::OnEvent(const SDL_Event& event) {
            SearchDlc(event.drop.data);
          }
        }
@@ -475,7 +625,7 @@ index 52ec525..786cf5d 100644
        if (!installing_ && page_ == Page::kModsPacks && event.drop.data) {
          AddModPackFrom(event.drop.data, false);
 diff --git a/app.h b/app.h
-index 4c94a9d..991e4a4 100644
+index 4c94a9d..9160912 100644
 --- a/app.h
 +++ b/app.h
 @@ -26,6 +26,7 @@
@@ -486,18 +636,48 @@ index 4c94a9d..991e4a4 100644
  #include "dlc.h"
  #include "highway.h"
  #include "install.h"
-@@ -61,7 +62,9 @@ void OpenFolder(const std::filesystem::path& folder);
+@@ -61,8 +62,13 @@ void OpenFolder(const std::filesystem::path& folder);
  enum class Page : int {
    kPlay, kDlc, kAchievements, kModsHighway, kModsGameplay, kModsStage, kModsSound, kModsTools, kModsPacks, kControls,
    kDisplay, kGraphics, kEffects, kAudio, kGame, kOnline, kUpdates,
 -  kProfiles, kProfile, kProfileGame, kProfileEdit, kCount
 +  kProfiles, kProfile, kProfileGame, kProfileEdit,
 +  kConvert,  // launcher next (convert.h, game::kHasConvert): after the others, their numbers unchanged
++  kControlsGlyphs,  // launcher next: the Controls tab's Glyphs section (its first, Controllers, is kControls)
 +  kCount
  };
++// The Controls tab's sections (launcher next): Controllers (kControls) and Glyphs.
++inline constexpr bool IsControlsPage(Page page) { return page == Page::kControls || page == Page::kControlsGlyphs; }
  // The Settings tab's categories, kDisplay to kUpdates.
  inline constexpr bool IsSettingsPage(Page page) { return page >= Page::kDisplay && page <= Page::kUpdates; }
-@@ -577,6 +580,30 @@ class App {
+ // The Mods tab's sections, kModsHighway to kModsPacks.
+@@ -356,7 +362,15 @@ class App {
+   std::unordered_map<uint64_t, bool> axes_over_;
+   // The buttons' glyphs: the controller or the keyboard used last (ui::SetGlyphStyle); until then, a connected
+   // controller's, or the keyboard's.
+-  void UseGlyphsOf(SDL_GamepadType type);
++  void UseGlyphsOf(SDL_JoystickID id);
++  // Launcher next: the glyph pictures (glyphs/<set>/ next to the launcher, the game's too) of the set in use
++  // (the game's rbb_glyphs row, or the controller's own with Automatic): GlyphSet, settings.h; the drawn glyphs where its
++  // pictures are missing.
++  void UpdateGlyphPictures();
++  int auto_glyph_set_ = kGlyphSetXboxSeries;  // the controller in use's set (GlyphSet)
++  ImGuiID controls_section_focus_ = 0;  // the Controls tab's section shown (its item)
++  int glyph_pictures_set_ = 0;  // the set loaded; 0 none
++  std::array<ImTextureID, ui::kPadButtonCount> glyph_pictures_{};
+   ui::GlyphStyle glyph_style_ = ui::GlyphStyle::kKeyboard;
+   const char* view_label_ = "View";
+   bool glyphs_chosen_ = false;
+@@ -365,7 +379,7 @@ class App {
+   ImGuiID header_focus_ = 0;   // the header's control up from the page reaches: the current tab, or the avatar
+   std::vector<ImGuiID> header_items_;  // the header's controls (tabs, Donate, avatar), this frame
+   ImGuiID category_focus_ = 0; // the Settings tab's current category button
+-  int settings_row_[12] = {};  // the row in focus in each Mods section and Settings category (its help shows)
++  int settings_row_[16] = {};  // the row in focus in each Mods section and Settings category (its help shows)
+   std::string settings_row_id_;  // the id of that row on the page shown (the footer's hints)
+   ImGuiID settings_row_focus_ = 0;  // the Settings row in focus last (right from a category returns to it)
+   // Launcher 3.22, the rows as an accordion: how open each row is (0 small, 1 the big row; by its ImGuiID), the rows'
+@@ -577,6 +591,30 @@ class App {
    std::vector<std::string> dlc_installing_names_;  // the folders of the packages being installed
    std::set<std::string> dlc_new_;                  // installed this session: marked "New" in the list
  
@@ -1452,10 +1632,20 @@ index 2ab1d95..9680585 100644
      std::lock_guard lock(mutex_);
      progress_.done = base;
 diff --git a/game_types.h b/game_types.h
-index 03a9c10..73046b8 100644
+index 03a9c10..48580f2 100644
 --- a/game_types.h
 +++ b/game_types.h
-@@ -310,6 +310,10 @@ inline constexpr bool kSpeakerChoice = false;
+@@ -49,7 +49,8 @@ struct Language {
+ //   Warriors of Rock's infinite front-end and sustain drop leniency), shown where the game has rows in it.
+ enum class ToggleGroup {
+   kGame, kScreenEffects, kStart, kSmoothness, kUpscaling, kModsSound, kModsTools, kModsHighway, kModsStage,
+-  kModsHighwayLook, kModsNoteEffects, kModsVenues, kModsGameplay
++  kModsHighwayLook, kModsNoteEffects, kModsVenues, kModsGameplay,
++  kControlsGlyphs  // launcher next: Controls > Glyphs (the game's button glyphs)
+ };
+ 
+ // When a switch under Upscaling is shown (it is ignored otherwise; its value is kept): always, while something enlarges
+@@ -310,6 +311,10 @@ inline constexpr bool kSpeakerChoice = false;
  // each switched on or off, written to Mods\enabled.txt, which the game reads to mount them over its files (the SDK's
  // game_data_overlays). False: no section, and nothing is read or written.
  inline constexpr bool kHasModPacks = false;
@@ -3209,6 +3399,94 @@ index 0000000..0be4bd2
 +}  // namespace launcher::net
 +
 +#endif  // _WIN32
+diff --git a/page_controls.cpp b/page_controls.cpp
+index 5d96a36..f2d39cd 100644
+--- a/page_controls.cpp
++++ b/page_controls.cpp
+@@ -1274,6 +1274,9 @@ void App::ControlsPage(const ImRect& rect) {
+   // The devices: a row each (icon, name, a dot and its status), an accent dot left of the chosen one.
+   ImGuiID device_focus = 0;
+   std::vector<ImGuiID> device_ids;
++  // Launcher next: the sections over the devices (Controllers, Glyphs), and how far they move the devices down.
++  std::vector<ImGuiID> section_ids;
++  constexpr float kSectionsShift = 112.0f;
+   // A device chosen with A (or right on one): its mapping is drawn now; the focus goes to its first row after it, once
+   // A is up (ImGui keeps the focus on an item held active).
+   bool focus_mapping = controls_focus_mapping_ && g.ActiveId == 0;
+@@ -1282,16 +1285,54 @@ void App::ControlsPage(const ImRect& rect) {
+   mapping_rows_.clear();
+   {
+     constexpr Type kTitle{Font::kDisplaySemiBold, 44, 0.015f};
+-    DrawLabel(kTitle, ImVec2(page_left + Px(56.0f), page_top + Px(20.0f)), col::kText, Title(t_.nav_controls),
++    // Launcher next: as the Mods and Settings tabs' titles, 12 dp down.
++    DrawLabel(kTitle, ImVec2(page_left + Px(56.0f), page_top + Px(12.0f)), col::kText, Title(t_.nav_controls),
+               Px(44.0f * 1.1f));
++    // Launcher next: the tab's sections under the title, drawn as the Mods tab's: Controllers (this page, its dot)
++    // and Glyphs (page_settings.cpp's rows). The devices below them.
++    {
++      constexpr Type kCategory{Font::kDisplayMedium, 26};
++      constexpr float kCategoryStep = 46.0f;
++      const std::pair<Page, const char*> sections[] = {{Page::kControls, t_.group_controllers},
++                                                       {Page::kControlsGlyphs, t_.group_glyphs}};
++      float y = page_top + Px(112.0f);
++      for (const auto& [section_page, section_name] : sections) {
++        ImRect item(ImVec2(page_left + Px(40.0f), y), ImVec2(page_left + Px(240.0f), y + Px(kCategoryStep)));
++        ImGui::PushID(int(section_page));
++        ItemState state = Item("##category", item);
++        ImGui::PopID();
++        const ImGuiID id = ImGui::GetItemID();
++        const bool on = page_ == section_page;
++        if (on) controls_section_focus_ = id;
++        ImU32 color = on ? col::kText : state.hovered ? col::kTextSoft : col::kLabel;
++        DrawLabel(kCategory, ImVec2(item.Min.x + Px(18.0f), item.Min.y), color, section_name, item.GetHeight());
++        if (on) {
++          float dot = Px(8.0f);
++          ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(item.Min.x - Px(4.0f), item.GetCenter().y), dot * 0.5f,
++                                                      col::kAccent, 16);
++        }
++        if (state.focused) {
++          float text_width = MeasureText(kCategory, section_name).x;
++          FocusRing(ImRect(ImVec2(item.Min.x + Px(10.0f), item.Min.y + Px(6.0f)),
++                           ImVec2(item.Min.x + Px(26.0f) + text_width, item.Max.y - Px(6.0f))),
++                    8.0f);
++        }
++        // The controller's focus on the other section shows it (a click or A too), as on the Mods tab.
++        const bool focus_here = g.NavId == id && g.NavCursorVisible && !on;
++        if ((state.pressed || focus_here) && !on) Navigate(section_page, false);
++        section_ids.push_back(id);
++        y += Px(kCategoryStep);
++      }
++    }
+     constexpr Type kSection{Font::kSemiBold, 14};
+-    DrawLabel(kSection, ImVec2(page_left + Px(56.0f), page_top + Px(98.0f)), col::kTextMuted, t_.devices_detected);
++    DrawLabel(kSection, ImVec2(page_left + Px(56.0f), page_top + Px(98.0f + kSectionsShift)), col::kTextMuted,
++              t_.devices_detected);
+     constexpr Type kName{Font::kSemiBold, 16};
+     constexpr Type kStatus{Font::kRegular, 14};
+     const float left = page_left + Px(40.0f);
+     const float width = Px(320.0f);
+     const float height = Px(64.0f);
+-    float y = page_top + Px(126.0f);
++    float y = page_top + Px(126.0f + kSectionsShift);
+     // Last, while Microsoft GameInput is missing: Xbox One guitars, which need it (pressed: its installer).
+     const GameInputState gameinput = GameInputStatus();
+     const bool gameinput_row = (gameinput == GameInputState::kMissing && GameInputInstallerFound()) ||
+@@ -1395,8 +1436,15 @@ void App::ControlsPage(const ImRect& rect) {
+     // The controller starts on the chosen device; up and down go through the devices, right to the mapping.
+     page_focus_ = device_focus;
+     std::vector<std::array<ImGuiID, 2>> column;
++    for (ImGuiID section : section_ids) column.push_back({section, section});
+     for (ImGuiID device : device_ids) column.push_back({device, device});
+     ColumnNav(column);
++    // Right (or A) from Controllers: its devices, at the one chosen.
++    if (!section_ids.empty() && g.NavId == section_ids.front() && device_focus &&
++        g.NavMoveSubmitted && g.NavMoveDir == ImGuiDir_Right) {
++      RequestFocus(device_focus);
++      ImGui::NavMoveRequestCancel();
++    }
+     auto focused = std::find(device_ids.begin(), device_ids.end(), g.NavId);
+     if (g.NavMoveSubmitted && g.NavMoveDir == ImGuiDir_Right && focused != device_ids.end()) {
+       // Right chooses the device in focus, as A does, and goes to its mapping's first row next frame (its id is known
 diff --git a/page_convert.cpp b/page_convert.cpp
 new file mode 100644
 index 0000000..c8a687c
@@ -3884,10 +4162,59 @@ index 83d4927..f46a737 100644
  
  // A centered card over the page (launcher 3.18: the card's color, a hairline, 18 dp corners); returns its rectangle.
 diff --git a/page_settings.cpp b/page_settings.cpp
-index fef8bea..746af54 100644
+index fef8bea..c6e1e63 100644
 --- a/page_settings.cpp
 +++ b/page_settings.cpp
-@@ -818,6 +818,8 @@ void App::SettingsPage(const ImRect& rect) {
+@@ -95,12 +95,16 @@ constexpr Type kNoticeText{Font::kRegular, 15};
+ enum Category {
+   kCategoryHighway, kCategoryGameplay, kCategoryStage, kCategorySound, kCategoryTools, kCategoryPacks,
+   kCategoryDisplay, kCategoryGraphics, kCategoryEffects, kCategoryAudio, kCategoryGame, kCategoryOnline, kCategoryUpdates,
++  // Launcher next: the Controls tab's sections (Controllers is the controls page, page_controls.cpp).
++  kCategoryControllers, kCategoryGlyphs,
+   kCategoryCount
+ };
+ static_assert(int(Page::kModsPacks) - int(Page::kModsHighway) == kCategoryPacks - kCategoryHighway);
+ static_assert(int(Page::kUpdates) - int(Page::kDisplay) == kCategoryUpdates - kCategoryDisplay);
+ 
+ int CategoryOf(Page page) {
++  if (page == Page::kControls) return kCategoryControllers;
++  if (page == Page::kControlsGlyphs) return kCategoryGlyphs;
+   if (IsModsPage(page)) return kCategoryHighway + (int(page) - int(Page::kModsHighway));
+   return kCategoryDisplay + std::clamp(int(page) - int(Page::kDisplay), 0, kCategoryUpdates - kCategoryDisplay);
+ }
+@@ -145,6 +149,8 @@ bool ModsSectionHasRows(int section) {
+ }
+ 
+ Page PageOf(int category) {
++  if (category == kCategoryControllers) return Page::kControls;
++  if (category == kCategoryGlyphs) return Page::kControlsGlyphs;
+   return category < kCategoryDisplay ? Page(int(Page::kModsHighway) + category - kCategoryHighway)
+                                      : Page(int(Page::kDisplay) + category - kCategoryDisplay);
+ }
+@@ -266,6 +272,7 @@ void App::SettingsPage(const ImRect& rect) {
+     }
+   }
+   const bool mods_tab = IsModsPage(page_);
++  const bool controls_tab = IsControlsPage(page_);
+   const int category = CategoryOf(page_);
+ 
+   // --- The rows of the category ---
+@@ -274,12 +281,12 @@ void App::SettingsPage(const ImRect& rect) {
+   const char* const category_labels[] = {t_.group_highway, t_.group_gameplay, t_.group_stage,  t_.group_sound,
+                                          t_.group_tools,   t_.group_packs,    t_.nav_display,  t_.nav_graphics,
+                                          t_.nav_effects,   t_.nav_audio,      t_.nav_game,     t_.nav_online,
+-                                         t_.nav_updates};
++                                         t_.nav_updates,   t_.group_controllers, t_.group_glyphs};
+   const char* const intros[] = {t_.mods_intro_highway,     t_.mods_intro_gameplay,    t_.mods_intro_stage,
+                                 t_.mods_intro_sound,       t_.mods_intro_tools,       t_.mods_intro_packs,
+                                 t_.settings_intro_display, t_.settings_intro_graphics, t_.settings_intro_effects,
+                                 t_.settings_intro_audio,   t_.settings_intro_game,    online_intro,
+-                                t_.settings_intro_updates};
++                                t_.settings_intro_updates, "",                        t_.glyphs_intro};
+   static_assert(std::size(category_labels) == kCategoryCount && std::size(intros) == kCategoryCount);
+   const char* category_label = category_labels[category];
+   const char* intro = intros[category];
+@@ -818,6 +825,8 @@ void App::SettingsPage(const ImRect& rect) {
            std::string text = SizeText(size);
            if (!heights[i]) {
              text = std::string(t_.automatic) + " (" + text + ")";
@@ -3896,6 +4223,60 @@ index fef8bea..746af54 100644
            } else if (size == Size{kGuestWidth, kGuestHeight}) {
              text += std::string(" ") + t_.original;
            }
+@@ -1190,6 +1199,9 @@ void App::SettingsPage(const ImRect& rect) {
+     }
+   } else if (category == kCategorySound) {
+     toggle_rows(game::ToggleGroup::kModsSound);
++  } else if (category == kCategoryGlyphs) {
++    // Launcher next: one row for the game's glyphs and the launcher's (game.h's rbb_glyphs; App::UpdateGlyphPictures).
++    toggle_rows(game::ToggleGroup::kControlsGlyphs);
+   } else if (category == kCategoryTools) {
+     toggle_rows(game::ToggleGroup::kModsTools);
+     // The SDK's developer keys (debug_hotkeys); on, the ones on the keyboard's controls are named: they play there.
+@@ -1417,7 +1429,7 @@ void App::SettingsPage(const ImRect& rect) {
+   // its rows.
+   {
+     Type title{Font::kDisplaySemiBold, 44, 0.015f};
+-    std::string label = Title(mods_tab ? t_.nav_mods : t_.nav_settings);
++    std::string label = Title(mods_tab ? t_.nav_mods : controls_tab ? t_.nav_controls : t_.nav_settings);
+     // No wider than the column, clear of the intro at 300 (German's EINSTELLUNGEN).
+     float width = MeasureText(title, label).x;
+     if (width > Px(216.0f)) title.size *= Px(216.0f) / width;
+@@ -1430,8 +1442,8 @@ void App::SettingsPage(const ImRect& rect) {
+     });
+     // The Mods tab's sections that have rows (the Tools' Debug keys in every game), Settings' categories.
+     std::vector<std::pair<Page, const char*>> categories;
+-    const int first = mods_tab ? kCategoryHighway : kCategoryDisplay;
+-    const int last = mods_tab ? kCategoryPacks : kCategoryUpdates;
++    const int first = mods_tab ? kCategoryHighway : controls_tab ? kCategoryControllers : kCategoryDisplay;
++    const int last = mods_tab ? kCategoryPacks : controls_tab ? kCategoryGlyphs : kCategoryUpdates;
+     for (int c = first; c <= last; ++c) {
+       if ((c == kCategoryEffects && !has_effects) || (c == kCategoryOnline && !game::kHasOnline)) continue;
+       if (mods_tab && c != kCategoryTools && !ModsSectionHasRows(c - kCategoryHighway)) continue;
+@@ -1478,10 +1490,10 @@ void App::SettingsPage(const ImRect& rect) {
+     ColumnNav(category_ids);
+     constexpr Type kNote{Font::kRegular, 15};
+     float note_width = Px(236.0f);
+-    float note_height =
+-        DrawParagraph(kNote, ImVec2(0, 0), note_width, 1.5f, 0, mods_tab ? t_.mods_note : t_.settings_controls_note, false);
++    const char* note = mods_tab ? t_.mods_note : controls_tab ? t_.glyphs_note : t_.settings_controls_note;
++    float note_height = DrawParagraph(kNote, ImVec2(0, 0), note_width, 1.5f, 0, note, false);
+     DrawParagraph(kNote, ImVec2(page_left + Px(56.0f), rect.Max.y - Px(65.0f) - note_height), note_width, 1.5f,
+-                  col::kTextMuted, mods_tab ? t_.mods_note : t_.settings_controls_note);
++                  col::kTextMuted, note);
+   }
+ 
+   // The intro over the rows (launcher 3.28: the graphics API is a row of Xenos's, no longer written at its right).
+@@ -1897,6 +1909,9 @@ void App::SettingsPage(const ImRect& rect) {
+         case kCategoryTools:
+           ResetModsTools(o);
+           break;
++        case kCategoryGlyphs:
++          ResetControlsGlyphs(o);
++          break;
+         default:
+           ResetOnline(o);
+           break;
 diff --git a/page_updates.cpp b/page_updates.cpp
 index b5eee9b..ce4c44e 100644
 --- a/page_updates.cpp
@@ -5099,7 +5480,7 @@ index 4e76d56..3891140 100644
 +// the picture found in the game's files (achievements.cpp, FindGameIcon). Rock Band Blitz's RBBRecomp patch.
 +#define IDR_GAME_ICON 214
 diff --git a/settings.cpp b/settings.cpp
-index 3d11d27..d2eaf19 100644
+index 3d11d27..976d59d 100644
 --- a/settings.cpp
 +++ b/settings.cpp
 @@ -4,12 +4,21 @@
@@ -5124,7 +5505,16 @@ index 3d11d27..d2eaf19 100644
  
  #include <algorithm>
  #include <cctype>
-@@ -276,6 +285,10 @@ std::string OnlineEndpoint(std::string_view text, int default_port) {
+@@ -136,6 +145,8 @@ void ResetModsTools(Options& o) {
+   ResetToggles(o, {game::ToggleGroup::kModsTools});
+ }
+ 
++void ResetControlsGlyphs(Options& o) { ResetToggles(o, {game::ToggleGroup::kControlsGlyphs}); }
++
+ namespace {
+ 
+ // File names compared as Windows does, ASCII letters in any case.
+@@ -276,6 +287,10 @@ std::string OnlineEndpoint(std::string_view text, int default_port) {
  }
  
  std::vector<GpuAdapter> EnumerateGpus() {
@@ -5135,7 +5525,7 @@ index 3d11d27..d2eaf19 100644
    std::vector<GpuAdapter> gpus;
    IDXGIFactory1* factory = nullptr;
    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-@@ -298,6 +311,7 @@ std::vector<GpuAdapter> EnumerateGpus() {
+@@ -298,6 +313,7 @@ std::vector<GpuAdapter> EnumerateGpus() {
    }
    factory->Release();
    return gpus;
@@ -5143,7 +5533,7 @@ index 3d11d27..d2eaf19 100644
  }
  
  std::vector<game::FrameRate> FrameRates([[maybe_unused]] const Monitor& monitor, [[maybe_unused]] bool any) {
-@@ -309,6 +323,28 @@ int SystemGameLanguage() {
+@@ -309,6 +325,28 @@ int SystemGameLanguage() {
      return 0;
    }
    uint32_t id = 1;
@@ -5172,7 +5562,7 @@ index 3d11d27..d2eaf19 100644
    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
      case LANG_JAPANESE: id = 2; break;
      case LANG_GERMAN: id = 3; break;
-@@ -329,6 +365,7 @@ int SystemGameLanguage() {
+@@ -329,6 +367,7 @@ int SystemGameLanguage() {
    GetUserDefaultLocaleName(wide, LOCALE_NAME_MAX_LENGTH);
    std::string locale;
    for (const wchar_t* c = wide; *c; ++c) locale += char(*c);
@@ -5180,7 +5570,7 @@ index 3d11d27..d2eaf19 100644
    // The longest `locales` prefix that matches wins; an entry without one comes next, then one whose prefix does not
    // match (the first of those).
    int best = -1;
-@@ -530,6 +567,9 @@ std::string Escaped(std::string_view s) {
+@@ -530,6 +569,9 @@ std::string Escaped(std::string_view s) {
  }
  
  std::string Utf8(const wchar_t* text) {
@@ -5190,7 +5580,7 @@ index 3d11d27..d2eaf19 100644
    int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
    if (length <= 1) {
      return {};
-@@ -537,6 +577,7 @@ std::string Utf8(const wchar_t* text) {
+@@ -537,6 +579,7 @@ std::string Utf8(const wchar_t* text) {
    std::string out(size_t(length - 1), '\0');
    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), length, nullptr, nullptr);
    return out;
@@ -5198,7 +5588,7 @@ index 3d11d27..d2eaf19 100644
  }
  
  }  // namespace
-@@ -833,6 +874,62 @@ Options OptionsFromConfig(const Config& c, unsigned primary_dpi) {
+@@ -833,6 +876,62 @@ Options OptionsFromConfig(const Config& c, unsigned primary_dpi) {
  
  // --- Monitors ---
  
@@ -5261,7 +5651,7 @@ index 3d11d27..d2eaf19 100644
  namespace {
  
  // Name of each monitor by GDI device (\\.\DISPLAYn), obtained the same way as SDL.
-@@ -937,9 +1034,17 @@ std::vector<Monitor> EnumerateMonitors() {
+@@ -937,9 +1036,17 @@ std::vector<Monitor> EnumerateMonitors() {
    return monitors;
  }
  
@@ -5279,7 +5669,7 @@ index 3d11d27..d2eaf19 100644
    int max_width = (m.work_right - m.work_left) - (frame.right - frame.left);
    int max_height = (m.work_bottom - m.work_top) - (frame.bottom - frame.top);
    std::vector<Size> sizes;
-@@ -1016,15 +1121,18 @@ Size NativeRenderSize(Size output, double image_aspect, int height) {
+@@ -1016,15 +1123,18 @@ Size NativeRenderSize(Size output, double image_aspect, int height) {
    return {int(std::floor(kGuestWidth * scale * factor + 0.5)), int(std::floor(kGuestHeight * scale + 0.5))};
  }
  
@@ -5302,7 +5692,7 @@ index 3d11d27..d2eaf19 100644
        heights.push_back(height);
      }
    }
-@@ -1173,10 +1281,17 @@ Settings LoadSettings(const std::filesystem::path& exe_dir) {
+@@ -1173,10 +1283,17 @@ Settings LoadSettings(const std::filesystem::path& exe_dir) {
    // A monitor that is not connected now (a TV) stays chosen: the page shows the primary for it
    // (CurrentMonitor), and the file keeps it unless another one is picked.
    s.window_sizes = WindowSizes(s.CurrentMonitor(), s.o.window);
@@ -5320,8 +5710,33 @@ index 3d11d27..d2eaf19 100644
    s.o.vulkan = s.o.vulkan && s.has_vulkan;
    s.o.native = s.o.native && s.has_vulkan;
    s.FitFrameRate();
+diff --git a/settings.h b/settings.h
+index b3fe972..c51b098 100644
+--- a/settings.h
++++ b/settings.h
+@@ -28,6 +28,12 @@ constexpr int kMaxScale = 3;
+ using Size = std::pair<int, int>;  // width, height
+ 
+ enum Display : int { kFullscreen, kBorderless, kWindow };
++// Launcher next: the button glyphs, the game's and the launcher's (the game's rbb_glyphs row, game.h): those of the
++// controller in use, the Xbox 360's (the launcher's own drawn ones), or one set's pictures (glyphs/ next to the
++// launcher) whatever the controller. In the order of the row's values.
++enum GlyphSet : int {
++  kGlyphSetAutomatic, kGlyphSetOriginal, kGlyphSetXboxSeries, kGlyphSetPlayStation5, kGlyphSetSteamDeck, kGlyphSetSwitch
++};
+ 
+ // NativeXRenderer's antialiasing on the finished scene (native_x_renderer_antialiasing, D41): SMAA, FXAA or none. With
+ // a temporal upscaler (below) the upscaler's mode is written there instead.
+@@ -344,6 +350,7 @@ void ResetModsStage(Options& o);
+ void ResetModsGameplay(Options& o);
+ void ResetModsSound(Options& o);
+ void ResetModsTools(Options& o);
++void ResetControlsGlyphs(Options& o);  // launcher next: Controls > Glyphs
+ void ResetAudio(Options& o);
+ void ResetOnline(Options& o);
+ void ResetKeyboard(Options& o);
 diff --git a/shell.cpp b/shell.cpp
-index d305872..c043e9d 100644
+index d305872..447d3b2 100644
 --- a/shell.cpp
 +++ b/shell.cpp
 @@ -27,10 +27,13 @@ constexpr const char* kDonateUrl = "https://ko-fi.com/elguslml";
@@ -5340,7 +5755,16 @@ index d305872..c043e9d 100644
  
  // The tab a page is under: the settings' categories are one tab; the profile's pages none.
  Page TabOf(Page page) {
-@@ -256,7 +259,9 @@ void App::Header(const ImRect& rect) {
+@@ -48,6 +51,8 @@ Page TabOf(Page page) {
+     case Page::kModsTools:
+     case Page::kModsPacks:
+       return Page::kModsHighway;
++    case Page::kControlsGlyphs:
++      return Page::kControls;
+     case Page::kProfiles:
+     case Page::kProfile:
+     case Page::kProfileGame:
+@@ -256,7 +261,9 @@ void App::Header(const ImRect& rect) {
  
    // The tabs, in the window's middle (not left of the brand's block), between LB and RB; the profile's pages have no
    // bumpers (LB and RB change their sections there).
@@ -5351,7 +5775,15 @@ index d305872..c043e9d 100644
    constexpr Type kTab{Font::kDisplayMedium, 18, 0.02f};
    constexpr float kPill = 22.0f;
    constexpr float kGap = 6.0f;
-@@ -567,6 +572,13 @@ std::vector<App::Hint> App::PageHints() const {
+@@ -522,6 +529,7 @@ std::vector<App::Hint> App::PageHints() const {
+     case Page::kModsStage:
+     case Page::kModsSound:
+     case Page::kModsTools:
++    case Page::kControlsGlyphs:
+     case Page::kDisplay:
+     case Page::kGraphics:
+     case Page::kEffects:
+@@ -567,6 +575,13 @@ std::vector<App::Hint> App::PageHints() const {
        }
        return {{HintKey::kA, t_.hint_reassign}, {HintKey::kX, t_.hint_clear}, {HintKey::kY, t_.tips},
                {HintKey::kB, t_.hint_back}};
@@ -5366,7 +5798,7 @@ index d305872..c043e9d 100644
        // The folder mode's page has "More info" (Y); the extracting mode's, its installed rows only.
        constexpr bool folder = game::kDlcMode == game::DlcMode::kFolder;
 diff --git a/texts.cpp b/texts.cpp
-index 964cfc3..a290595 100644
+index 964cfc3..99d1adb 100644
 --- a/texts.cpp
 +++ b/texts.cpp
 @@ -2,10 +2,17 @@
@@ -5455,7 +5887,7 @@ index 964cfc3..a290595 100644
      .decimal_separator = ".",
  
      .game_missing = "%s was not found next to %s.",
-@@ -856,6 +863,37 @@ const Texts kEnglish = {
+@@ -856,6 +863,41 @@ const Texts kEnglish = {
      .mod_packs_broken_large = "Broken: %s would be larger than 16 GB.",
      .mod_packs_broken_folder = "Cannot be used: its folder's name starts with # or . or ends with a space or a dot.",
      .mod_packs_unavailable = "Cannot be read right now (another program has its mod.toml open): left as it was.",
@@ -5490,10 +5922,14 @@ index 964cfc3..a290595 100644
 +    .convert_skipped = "Stopped",
 +    .convert_summary = "%d of %d songs converted.",
 +    .convert_remove = "Remove",
++    .group_controllers = "Controllers",
++    .group_glyphs = "Glyphs",
++    .glyphs_intro = "The buttons' pictures, in the game and in the launcher.",
++    .glyphs_note = "Glyphs: Xelu's free controller prompts (CC0).",
  };
  
  const Texts kGerman = {
-@@ -1095,36 +1133,36 @@ const Texts kGerman = {
+@@ -1095,36 +1137,36 @@ const Texts kGerman = {
      .full_history = "Gesamten Verlauf ansehen",
  
      .step_welcome = "Willkommen",
@@ -5541,7 +5977,7 @@ index 964cfc3..a290595 100644
      .detected_no_xex = "Keine default.xex",
      .choose_other = "Andere Datei wählen",
      .or_drop = "oder ziehe sie in dieses Fenster",
-@@ -1135,16 +1173,16 @@ const Texts kGerman = {
+@@ -1135,16 +1177,16 @@ const Texts kGerman = {
      .extracted_text = "Die Spieldateien liegen jetzt neben dem Launcher.",
      .time_left = "Verbleibende Zeit: %s",
      .current_file = "AKTUELLE DATEI",
@@ -5561,7 +5997,7 @@ index 964cfc3..a290595 100644
      .decimal_separator = ",",
  
      .game_missing = "%s wurde neben %s nicht gefunden.",
-@@ -1705,6 +1743,37 @@ const Texts kGerman = {
+@@ -1705,6 +1747,41 @@ const Texts kGerman = {
      .mod_packs_broken_large = "Beschädigt: %s wäre größer als 16 GB.",
      .mod_packs_broken_folder = "Nicht verwendbar: Ihr Ordnername beginnt mit # oder . oder endet mit einem Leerzeichen oder Punkt.",
      .mod_packs_unavailable = "Gerade nicht lesbar (ein anderes Programm hat ihre mod.toml geöffnet): bleibt, wie sie war.",
@@ -5596,10 +6032,14 @@ index 964cfc3..a290595 100644
 +    .convert_skipped = "Gestoppt",
 +    .convert_summary = "%d von %d Songs konvertiert.",
 +    .convert_remove = "Entfernen",
++    .group_controllers = "Controller",
++    .group_glyphs = "Symbole",
++    .glyphs_intro = "Die Bilder der Tasten, im Spiel und im Launcher.",
++    .glyphs_note = "Symbole: Xelus freie Controller-Symbole (CC0).",
  };
  
  const Texts kFrench = {
-@@ -1944,36 +2013,36 @@ const Texts kFrench = {
+@@ -1944,36 +2021,36 @@ const Texts kFrench = {
      .full_history = "Voir l'historique complet",
  
      .step_welcome = "Bienvenue",
@@ -5647,7 +6087,7 @@ index 964cfc3..a290595 100644
      .detected_no_xex = "Pas de default.xex",
      .choose_other = "Choisir un autre fichier",
      .or_drop = "ou glissez-le dans cette fenêtre",
-@@ -1984,16 +2053,16 @@ const Texts kFrench = {
+@@ -1984,16 +2061,16 @@ const Texts kFrench = {
      .extracted_text = "Les fichiers du jeu sont maintenant à côté du launcher.",
      .time_left = "Temps restant : %s",
      .current_file = "FICHIER ACTUEL",
@@ -5667,7 +6107,7 @@ index 964cfc3..a290595 100644
      .decimal_separator = ",",
  
      .game_missing = "%s est introuvable à côté de %s.",
-@@ -2554,6 +2623,37 @@ const Texts kFrench = {
+@@ -2554,6 +2631,41 @@ const Texts kFrench = {
      .mod_packs_broken_large = "Endommagé : %s ferait plus de 16 GB.",
      .mod_packs_broken_folder = "Inutilisable : le nom de son dossier commence par # ou . ou finit par une espace ou un point.",
      .mod_packs_unavailable = "Illisible pour l'instant (un autre programme a son mod.toml ouvert) : laissé tel quel.",
@@ -5702,10 +6142,14 @@ index 964cfc3..a290595 100644
 +    .convert_skipped = "Arrêté",
 +    .convert_summary = "%d chansons sur %d converties.",
 +    .convert_remove = "Retirer",
++    .group_controllers = "Manettes",
++    .group_glyphs = "Icônes",
++    .glyphs_intro = "Les images des boutons, dans le jeu et dans le lanceur.",
++    .glyphs_note = "Icônes : les icônes de manettes libres de Xelu (CC0).",
  };
  
  const Texts kSpanish = {
-@@ -2793,36 +2893,36 @@ const Texts kSpanish = {
+@@ -2793,36 +2905,36 @@ const Texts kSpanish = {
      .full_history = "Ver historial completo",
  
      .step_welcome = "Bienvenida",
@@ -5753,7 +6197,7 @@ index 964cfc3..a290595 100644
      .detected_no_xex = "Sin default.xex",
      .choose_other = "Elegir otro archivo",
      .or_drop = "o arrástralo a esta ventana",
-@@ -2833,16 +2933,16 @@ const Texts kSpanish = {
+@@ -2833,16 +2945,16 @@ const Texts kSpanish = {
      .extracted_text = "Los archivos del juego ya están junto al launcher.",
      .time_left = "Tiempo restante: %s",
      .current_file = "ARCHIVO ACTUAL",
@@ -5773,7 +6217,7 @@ index 964cfc3..a290595 100644
      .decimal_separator = ",",
  
      .game_missing = "No se encontró %s junto a %s.",
-@@ -3402,6 +3502,37 @@ const Texts kSpanish = {
+@@ -3402,6 +3514,41 @@ const Texts kSpanish = {
      .mod_packs_broken_large = "Dañado: %s pesaría más de 16 GB.",
      .mod_packs_broken_folder = "No se puede usar: el nombre de su carpeta empieza con # o . o termina en espacio o punto.",
      .mod_packs_unavailable = "No se puede leer ahora (otro programa tiene abierto su mod.toml): queda como estaba.",
@@ -5808,10 +6252,14 @@ index 964cfc3..a290595 100644
 +    .convert_skipped = "Detenido",
 +    .convert_summary = "%d de %d canciones convertidas.",
 +    .convert_remove = "Quitar",
++    .group_controllers = "Mandos",
++    .group_glyphs = "Iconos",
++    .glyphs_intro = "Las imágenes de los botones, en el juego y en el lanzador.",
++    .glyphs_note = "Iconos: los iconos de mandos libres de Xelu (CC0).",
  };
  
  const Texts kItalian = {
-@@ -3641,36 +3772,36 @@ const Texts kItalian = {
+@@ -3641,36 +3788,36 @@ const Texts kItalian = {
      .full_history = "Vedi la cronologia completa",
  
      .step_welcome = "Benvenuto",
@@ -5859,7 +6307,7 @@ index 964cfc3..a290595 100644
      .detected_no_xex = "Nessun default.xex",
      .choose_other = "Scegli un altro file",
      .or_drop = "o trascinalo in questa finestra",
-@@ -3681,16 +3812,16 @@ const Texts kItalian = {
+@@ -3681,16 +3828,16 @@ const Texts kItalian = {
      .extracted_text = "I file del gioco ora sono accanto al launcher.",
      .time_left = "Tempo rimanente: %s",
      .current_file = "FILE ATTUALE",
@@ -5879,7 +6327,7 @@ index 964cfc3..a290595 100644
      .decimal_separator = ",",
  
      .game_missing = "%s non trovato accanto a %s.",
-@@ -4250,6 +4381,37 @@ const Texts kItalian = {
+@@ -4250,6 +4397,41 @@ const Texts kItalian = {
      .mod_packs_broken_large = "Danneggiata: %s sarebbe più grande di 16 GB.",
      .mod_packs_broken_folder = "Non utilizzabile: il nome della sua cartella inizia con # o . o finisce con uno spazio o un punto.",
      .mod_packs_unavailable = "Illeggibile per ora (un altro programma ha aperto il suo mod.toml): lasciata com'era.",
@@ -5914,10 +6362,14 @@ index 964cfc3..a290595 100644
 +    .convert_skipped = "Fermato",
 +    .convert_summary = "%d brani su %d convertiti.",
 +    .convert_remove = "Rimuovi",
++    .group_controllers = "Controller",
++    .group_glyphs = "Icone",
++    .glyphs_intro = "Le immagini dei tasti, nel gioco e nel launcher.",
++    .glyphs_note = "Icone: le icone dei controller libere di Xelu (CC0).",
  };
  
  // Every member is a string (or an array of them): a text a language lacks falls back to English.
-@@ -4259,7 +4421,7 @@ Texts Complete(const Texts& texts) {
+@@ -4259,7 +4441,7 @@ Texts Complete(const Texts& texts) {
    Texts complete = texts;
    auto* entries = reinterpret_cast<const char**>(&complete);
    auto* english = reinterpret_cast<const char* const*>(&kEnglish);
@@ -5926,7 +6378,7 @@ index 964cfc3..a290595 100644
      if (!entries[i]) {
        entries[i] = english[i];
      }
-@@ -4270,6 +4432,15 @@ Texts Complete(const Texts& texts) {
+@@ -4270,6 +4452,15 @@ Texts Complete(const Texts& texts) {
  }  // namespace
  
  uint32_t SystemLanguage() {
@@ -5942,7 +6394,7 @@ index 964cfc3..a290595 100644
    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
      case LANG_GERMAN:
        return 3;
-@@ -4282,6 +4453,7 @@ uint32_t SystemLanguage() {
+@@ -4282,6 +4473,7 @@ uint32_t SystemLanguage() {
      default:
        return 1;
    }
@@ -5951,10 +6403,10 @@ index 964cfc3..a290595 100644
  
  uint32_t TextsLanguage(uint32_t chosen) {
 diff --git a/texts.h b/texts.h
-index 0b272bf..7d06ae6 100644
+index 0b272bf..f5af8a7 100644
 --- a/texts.h
 +++ b/texts.h
-@@ -922,6 +922,38 @@ struct Texts {
+@@ -922,6 +922,43 @@ struct Texts {
    const char* mod_packs_broken_large;   // %s: the patch's file
    const char* mod_packs_broken_folder;
    const char* mod_packs_unavailable;
@@ -5990,6 +6442,11 @@ index 0b272bf..7d06ae6 100644
 +  const char* convert_skipped;
 +  const char* convert_summary;  // %d made, %d songs
 +  const char* convert_remove;
++  // Launcher next: the Controls tab's sections, and its Glyphs section (the buttons' pictures).
++  const char* group_controllers;
++  const char* group_glyphs;
++  const char* glyphs_intro;
++  const char* glyphs_note;
  };
  
  // The Windows display language as an XLanguage id, like the SDK's user_language: 1 English, 3 German,
@@ -6221,7 +6678,7 @@ index 0000000..8c02a80
 +
 +#endif  // _WIN32
 diff --git a/ui/ui.cpp b/ui/ui.cpp
-index 3072254..c6273d9 100644
+index 3072254..2677990 100644
 --- a/ui/ui.cpp
 +++ b/ui/ui.cpp
 @@ -7,10 +7,22 @@
@@ -6369,6 +6826,59 @@ index 3072254..c6273d9 100644
    }
    return enabled != FALSE;
  }
+@@ -1000,6 +1074,11 @@ namespace {
+ 
+ GlyphStyle g_glyph_style = GlyphStyle::kXbox;
+ const char* g_view_label = "View";
++const ImTextureID* g_glyph_pictures = nullptr;
++// A picture's glyph is drawn this much larger than `size`: the pictures leave a margin around their button.
++constexpr float kPictureScale = 1.3f;
++
++bool UsesPictures() { return g_glyph_pictures && g_glyph_style != GlyphStyle::kKeyboard; }
+ 
+ const char* GlyphText(PadButton button) {
+   int i = int(button);
+@@ -1037,7 +1116,10 @@ void SetGlyphStyle(GlyphStyle style, const char* view) {
+ 
+ GlyphStyle CurrentGlyphStyle() { return g_glyph_style; }
+ 
++void SetGlyphPictures(const ImTextureID* pictures) { g_glyph_pictures = pictures; }
++
+ float GlyphWidth(PadButton button, float size) {
++  if (UsesPictures()) return Px(size * kPictureScale);
+   if (IsFaceButton(button) && g_glyph_style != GlyphStyle::kKeyboard) {
+     return Px(size);
+   }
+@@ -1051,6 +1133,14 @@ void DrawGlyph(PadButton button, ImVec2 pos, float size, bool on_accent) {
+   auto label = [&](ImU32 color) {
+     DrawLabel(type, ImVec2(r.GetCenter().x - MeasureText(type, text).x * 0.5f, r.Min.y), color, text, r.GetHeight());
+   };
++  if (UsesPictures()) {
++    // The picture, square, centered on the line it stands in.
++    const float side = Px(size * kPictureScale);
++    const ImVec2 c = r.GetCenter();
++    ImGui::GetWindowDrawList()->AddImage(g_glyph_pictures[int(button)], ImVec2(c.x - side * 0.5f, c.y - side * 0.5f),
++                                         ImVec2(c.x + side * 0.5f, c.y + side * 0.5f));
++    return;
++  }
+   if (g_glyph_style == GlyphStyle::kKeyboard) {
+     // A key cap.
+     FillRect(r, on_accent ? col::kGlyphOnAccent : Hex(0xFFFFFF, 31), size * 0.25f);
+diff --git a/ui/ui.h b/ui/ui.h
+index 0a882a1..f096005 100644
+--- a/ui/ui.h
++++ b/ui/ui.h
+@@ -206,6 +206,10 @@ enum class GlyphStyle { kXbox, kPlayStation, kNintendo, kKeyboard };
+ // `view` names the View button on that controller ("Create", "Share", "View").
+ void SetGlyphStyle(GlyphStyle style, const char* view = "View");
+ GlyphStyle CurrentGlyphStyle();
++// Launcher next: the controller's buttons drawn as pictures (the glyphs folder's: kA to kView, kPadButtonCount of
++// them), not by the launcher; nullptr draws them again. The keyboard's key caps stay drawn.
++inline constexpr int kPadButtonCount = 7;
++void SetGlyphPictures(const ImTextureID* pictures);
+ // A button's glyph, `size` dp high: a disc (a face button), a pill (a bumper, View) or a key cap; its width in pixels.
+ // `on_accent`: inside an accent button, on col::kGlyphOnAccent.
+ float GlyphWidth(PadButton button, float size);
 diff --git a/updater.cpp b/updater.cpp
 index 1a88b17..72bcfd4 100644
 --- a/updater.cpp
