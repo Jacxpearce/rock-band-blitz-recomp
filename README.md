@@ -122,6 +122,10 @@ The first build takes a while, because the SDK is built from source.
 
 The full list of third-party licenses is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## AI
+
+This project is developed with the help of [Claude, by Anthropic](claude.ai)
+
 ## 📜 License
 
 This project's own code is under the [MIT License](LICENSE). Third-party components keep their own licenses. Rock Band
