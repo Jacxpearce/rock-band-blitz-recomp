@@ -39,6 +39,8 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game, add
 - **Windows:** Windows 10 or 11 (64-bit)
 - **Linux:** a 64-bit distribution at least as recent as SteamOS 3 (glibc 2.39 or newer)
 - A graphics card with Vulkan 1.3
+- Rock Band Blitz Demo XBLA Package
+- **Optional, but Recommended** [Rock Band Blitz Ultimate](https://github.com/ultimate-mods-rb/blitz-ultimate)
 
 ## ✨ Features
 
