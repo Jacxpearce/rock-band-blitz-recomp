@@ -124,7 +124,7 @@ The full list of third-party licenses is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY
 
 ## AI
 
-This project is developed with the help of [Claude, by Anthropic](claude.ai)
+This project is developed with the help of [Claude, by Anthropic](https://claude.ai)
 
 ## 📜 License
 
