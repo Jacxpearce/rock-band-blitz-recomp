@@ -11,11 +11,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
 
-<p align="center"><b>🥁 Rock Band Blitz, rebuilt as a native PC game for Windows, Linux and the Steam Deck.</b></p>
+<p align="center"><b>🥁 Rock Band Blitz, rebuilt as a native PC game for Windows and Linux, Built for SteamOS.</b></p>
 
 > [!IMPORTANT]
 > **The game is not included.** You need your own Xbox Live Arcade package of Rock Band Blitz for the Xbox 360.
-> This repository contains no game code or game files. The game's code is recompiled on your machine, at build
+> This repository contains no game code or game files. The game's code is recompiled on your machine at build
 > time, from your own `default.xex`.
 
 This project is not affiliated with or endorsed by Harmonix.
