@@ -48,7 +48,7 @@ On a Steam Deck in Game Mode, add the AppImage to Steam as a Non-Steam Game, add
 - **Upscaling** with FSR 1 or NIS; on Windows
 - **Frame Generation** with DLSS and FSR 3
 - **Higher frame rates:** 75, 90, 120, 144, 160, 165 or 240 FPS, with V-Sync
-- **Proper Ultrawide support:** the cameras widens to fit your screen instead of stretching to fit
+- **Proper Ultrawide and Ultratall support:** the cameras widens and heightens to fit your screen instead of stretching
 - **A launcher** for settings, controls, profiles, achievements, DLC and mods
 - **DLC from any folder:** your DLC folder is read where it is, with no copying. Song packs stored in
   `00000001` folders work too.
